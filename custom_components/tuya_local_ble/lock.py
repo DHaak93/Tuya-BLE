@@ -36,7 +36,7 @@ TuyaBLELockIsAvailable = Callable[["TuyaBLELock", TuyaBLEProductInfo], bool] | N
 # Battery locks that sleep between commands: report state optimistically after
 # a command, linger on the connection briefly, and stay "available" so HA lets
 # the command path connect on demand.
-OPTIMISTIC_PRODUCTS = ("ikphogdj", "j3n6jw2y")
+OPTIMISTIC_PRODUCTS = ("ikphogdj", "j3n6jw2y", "yjzyyfqc")
 
 from typing import Any
 
@@ -142,6 +142,26 @@ mapping: dict[str, TuyaBLECategoryLockMapping] = {
                 ),
             ],
             "ikphogdj":  # HL Knob-2, TuyaOS FD50 transport
+            [
+                TuyaBLELockMapping(
+                    dp_id_unlock=6,
+                    dp_id_lock=46,
+                    # Confirmed via HCI capture: dp 47 (lock_motor_state) is
+                    # the reliable state signal, including autonomous
+                    # auto-lock events - dp 46 (manual_lock) only fires on
+                    # commanded actions. Polarity confirmed twice: dp47=1
+                    # after unlock, dp47=0 after lock/auto-lock.
+                    dp_id=47,
+                    value_means_locked=False,
+                    dp_id_nop=52,
+                    keep_connect=False,
+                    keep_connect_timer=60,
+                    description=LockEntityDescription(
+                        key="manual_lock"
+                    ),
+                ),
+            ],
+            "yjzyyfqc":  # Orion DL026HA (Bunnings AU) - alias of ikphogdj HL Knob-2, DPs not independently verified
             [
                 TuyaBLELockMapping(
                     dp_id_unlock=6,

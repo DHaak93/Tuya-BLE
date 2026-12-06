@@ -251,6 +251,10 @@ devices_database: dict[str, TuyaBLECategoryInfo] = {
             TuyaBLEProductInfo(
                 name="HL Knob-2",
             ),
+            "yjzyyfqc":  # Orion DL026HA (Bunnings AU) - alias of ikphogdj HL Knob-2, DPs not independently verified
+            TuyaBLEProductInfo(
+                name="Orion DL026HA",
+            ),
             "j3n6jw2y":  # model e1n2uw7o
             TuyaBLEProductInfo(
                 name="Smart Lock",

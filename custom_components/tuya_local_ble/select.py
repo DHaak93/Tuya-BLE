@@ -194,6 +194,25 @@ mapping: dict[str, TuyaBLECategorySelectMapping] = {
                     ),
                 ),
             ],
+            "yjzyyfqc":  # Orion DL026HA (Bunnings AU) - alias of ikphogdj HL Knob-2, DPs not independently verified
+            [
+                # dp 31 (beep_volume) confirmed present in cloud DP schema.
+                # dp 48 (lock_direction) confirmed NOT a valid datapoint for
+                # this product - not present in cloud properties, removed.
+                TuyaBLESelectMapping(
+                    dp_id=31,
+                    description=SelectEntityDescription(
+                        key="beep_volume",
+                        options=[
+                            "mute",
+                            "low",
+                            "normal",
+                            "high",
+                        ],
+                        entity_category=EntityCategory.CONFIG,
+                    ),
+                ),
+            ],
             "nglqaett":  # HTMCKM5 B5
             [
                 TuyaBLESelectMapping(
@@ -409,7 +428,7 @@ class TuyaBLESelect(TuyaBLEEntity, SelectEntity):
     def _is_raykube_sticky_select(self) -> bool:
         if self._device.product_id == "hc7n0urm":
             return self._mapping.dp_id in (31, 48)
-        if self._device.product_id == "ikphogdj":
+        if self._device.product_id in ("ikphogdj", "yjzyyfqc"):
             return self._mapping.dp_id in (31, 48)
         return False
 
