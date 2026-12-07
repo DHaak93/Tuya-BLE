@@ -91,6 +91,7 @@ class TuyaBLEConfigFlow(ConfigFlow, domain=DOMAIN):
             "name": await get_device_readable_name(
                 discovery_info,
                 self._manager,
+                full_address=True,
             )
         }
         return await self.async_step_device()
@@ -160,6 +161,7 @@ class TuyaBLEConfigFlow(ConfigFlow, domain=DOMAIN):
                             service_info.address: await get_device_readable_name(
                                 service_info,
                                 self._manager,
+                                full_address=True,
                             )
                             for service_info in self._discovered_devices.values()
                         }

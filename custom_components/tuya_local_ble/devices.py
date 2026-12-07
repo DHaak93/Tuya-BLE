@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import logging
+import re
 from homeassistant.const import CONF_ADDRESS, CONF_DEVICE_ID
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -410,14 +411,120 @@ def get_device_product_info(device: TuyaBLEDevice) -> TuyaBLEProductInfo | None:
     return get_product_info_by_ids(device.category, device.product_id)
 
 
+def get_product_info_by_product_id(product_id: str) -> TuyaBLEProductInfo | None:
+    """Find a product by product ID alone, searching every category.
+
+    Discovery only sees the product ID in the advertisement, not the category.
+    """
+    if not product_id:
+        return None
+    for category_info in devices_database.values():
+        product_info = category_info.products.get(product_id)
+        if product_info is not None:
+            return product_info
+    return None
+
+
+SERVICE_DATA_UUID_A201 = "0000a201-0000-1000-8000-00805f9b34fb"
+SERVICE_DATA_UUID_FD50 = "0000fd50-0000-1000-8000-00805f9b34fb"
+
+# Tuya product IDs are 8 characters of lower-case letters and digits.
+_PRODUCT_ID_PATTERN = re.compile(rb"[a-z0-9]{8}")
+
+
+def _get_service_data(
+    discovery_info: BluetoothServiceInfoBleak, uuid: str
+) -> bytes | None:
+    service_data = getattr(discovery_info, "service_data", None) or {}
+    data = service_data.get(uuid)
+    if data is None:
+        return None
+    return bytes(data)
+
+
+def get_advertised_product_id(
+    discovery_info: BluetoothServiceInfoBleak,
+) -> str | None:
+    """Return the Tuya product ID from the advertisement, if it carries one."""
+    data = _get_service_data(discovery_info, SERVICE_DATA_UUID_A201)
+    if data and len(data) > 1 and data[0] == 0x00:
+        # A201: type byte 0x00, then the product ID in ASCII.
+        product_id = data[1:].decode("ascii", errors="ignore").strip("\x00 ")
+        if product_id:
+            return product_id
+
+    data = _get_service_data(discovery_info, SERVICE_DATA_UUID_FD50)
+    if data is not None:
+        _LOGGER.debug(
+            "%s: FD50 service data: %s", discovery_info.address, data.hex()
+        )
+        # Look for a plain-text product ID anywhere in the FD50 payload.
+        match = _PRODUCT_ID_PATTERN.search(data)
+        if match:
+            return match.group(0).decode("ascii")
+    return None
+
+
+def _get_advertised_local_name(
+    discovery_info: BluetoothServiceInfoBleak,
+) -> str | None:
+    """Return the advertised local name, ignoring empty and address-like names.
+
+    HA's BluetoothServiceInfo.name falls back to the address, so read the
+    advertisement and the BLEDevice directly.
+    """
+    candidates = []
+    advertisement = getattr(discovery_info, "advertisement", None)
+    if advertisement is not None:
+        candidates.append(getattr(advertisement, "local_name", None))
+    device = getattr(discovery_info, "device", None)
+    if device is not None:
+        candidates.append(getattr(device, "name", None))
+    address = (discovery_info.address or "").replace("-", ":").upper()
+    for name in candidates:
+        if not name:
+            continue
+        name = str(name).strip()
+        if not name or name == "None":
+            continue
+        if name.replace("-", ":").upper() == address:
+            continue
+        return name
+    return None
+
+
+def get_advertised_type(discovery_info: BluetoothServiceInfoBleak) -> str:
+    """Describe a discovered device from its advertisement alone.
+
+    Never returns "None".
+    """
+    product_id = get_advertised_product_id(discovery_info)
+    if product_id:
+        product_info = get_product_info_by_product_id(product_id)
+        if product_info:
+            return product_info.name
+        return "Unknown Tuya BLE (pid %s)" % product_id
+    local_name = _get_advertised_local_name(discovery_info)
+    if local_name:
+        return local_name
+    if _get_service_data(discovery_info, SERVICE_DATA_UUID_FD50) is not None:
+        return "Tuya BLE device (FD50)"
+    return "Tuya BLE device"
+
+
 def get_short_address(address: str) -> str:
     results = address.replace("-", ":").upper().split(":")
     return f"{results[-3]}{results[-2]}{results[-1]}"[-6:]
 
 
+def get_full_address(address: str) -> str:
+    return address.replace("-", ":").upper()
+
+
 async def get_device_readable_name(
     discovery_info: BluetoothServiceInfoBleak,
     manager: AbstaractTuyaBLEDeviceManager | None,
+    full_address: bool = False,
 ) -> str:
     credentials: TuyaBLEDeviceCredentials | None = None
     product_info: TuyaBLEProductInfo | None = None
@@ -428,12 +535,15 @@ async def get_device_readable_name(
                 credentials.category,
                 credentials.product_id,
             )
-    short_address = get_short_address(discovery_info.address)
+    if full_address:
+        address = get_full_address(discovery_info.address)
+    else:
+        address = get_short_address(discovery_info.address)
     if product_info:
-        return "%s %s" % (product_info.name, short_address)
-    if credentials:
-        return "%s %s" % (credentials.device_name, short_address)
-    return "%s %s" % (discovery_info.device.name, short_address)
+        return "%s %s" % (product_info.name, address)
+    if credentials and credentials.device_name:
+        return "%s %s" % (credentials.device_name, address)
+    return "%s %s" % (get_advertised_type(discovery_info), address)
 
 
 def get_device_info(device: TuyaBLEDevice) -> DeviceInfo | None:
