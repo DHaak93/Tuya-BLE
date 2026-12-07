@@ -431,6 +431,43 @@ SERVICE_DATA_UUID_FD50 = "0000fd50-0000-1000-8000-00805f9b34fb"
 # Tuya product IDs are 8 characters of lower-case letters and digits.
 _PRODUCT_ID_PATTERN = re.compile(rb"[a-z0-9]{8}")
 
+# FD50 service data (Tuya BLE protocol v4, tuya_ble_adv_change() in the Tuya
+# BLE SDK, sdk/src/tuya_ble_main.c):
+#   [0]  frame control, low byte: 0x08 bound, 0x04 shared, 0x02 connect request
+#   [1]  frame control, high byte
+#   [2]  id type: 0 = product ID (pid), 1 = product key
+#   [3]  id length: 8 for a pid
+#   [4:] id: the plain-text pid while unbound; once bound, an encrypted
+#        device ID that can't be read without the device keys.
+FD50_FLAG_BOUND = 0x08
+FD50_ID_TYPE_PRODUCT_ID = 0x00
+FD50_PRODUCT_ID_LENGTH = 8
+
+# Default local name of Tuya BLE firmware; tells nothing about the device.
+_DEFAULT_LOCAL_NAMES = ("TY",)
+
+
+def is_fd50_bound(discovery_info: BluetoothServiceInfoBleak) -> bool | None:
+    """Return whether an FD50 device says it is bound (None if not FD50)."""
+    data = _get_service_data(discovery_info, SERVICE_DATA_UUID_FD50)
+    if not data:
+        return None
+    return bool(data[0] & FD50_FLAG_BOUND)
+
+
+def _parse_fd50_product_id(data: bytes) -> str | None:
+    if len(data) < 4:
+        return None
+    if data[0] & FD50_FLAG_BOUND:
+        return None
+    id_type, id_length = data[2], data[3]
+    if id_type != FD50_ID_TYPE_PRODUCT_ID or id_length != FD50_PRODUCT_ID_LENGTH:
+        return None
+    raw = data[4 : 4 + id_length]
+    if len(raw) != id_length or not _PRODUCT_ID_PATTERN.fullmatch(raw):
+        return None
+    return raw.decode("ascii")
+
 
 def _get_service_data(
     discovery_info: BluetoothServiceInfoBleak, uuid: str
@@ -458,10 +495,7 @@ def get_advertised_product_id(
         _LOGGER.debug(
             "%s: FD50 service data: %s", discovery_info.address, data.hex()
         )
-        # Look for a plain-text product ID anywhere in the FD50 payload.
-        match = _PRODUCT_ID_PATTERN.search(data)
-        if match:
-            return match.group(0).decode("ascii")
+        return _parse_fd50_product_id(data)
     return None
 
 
@@ -485,7 +519,7 @@ def _get_advertised_local_name(
         if not name:
             continue
         name = str(name).strip()
-        if not name or name == "None":
+        if not name or name == "None" or name in _DEFAULT_LOCAL_NAMES:
             continue
         if name.replace("-", ":").upper() == address:
             continue
@@ -507,6 +541,10 @@ def get_advertised_type(discovery_info: BluetoothServiceInfoBleak) -> str:
     local_name = _get_advertised_local_name(discovery_info)
     if local_name:
         return local_name
+    bound = is_fd50_bound(discovery_info)
+    if bound:
+        # A bound FD50 device hides its pid; only devices.json can name it.
+        return "Tuya BLE device (FD50, bound)"
     if _get_service_data(discovery_info, SERVICE_DATA_UUID_FD50) is not None:
         return "Tuya BLE device (FD50)"
     return "Tuya BLE device"

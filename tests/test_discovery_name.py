@@ -36,7 +36,10 @@ def _manager(credentials=None):
 class AdvertisedTypeTests(unittest.TestCase):
     def test_product_lookup_searches_all_categories(self):
         self.assertEqual(get_product_info_by_product_id("yjzyyfqc").name, "Orion DL026HA")
-        self.assertEqual(get_product_info_by_product_id("qycalacn").name, "Hoselink Dual-Outlet Tap Timer")
+        self.assertEqual(
+            get_product_info_by_product_id("qycalacn").name,
+            "Hoselink Dual-Outlet Tap Timer",
+        )
         self.assertIsNone(get_product_info_by_product_id("zzzzzzzz"))
         self.assertIsNone(get_product_info_by_product_id(""))
 
@@ -58,9 +61,38 @@ class AdvertisedTypeTests(unittest.TestCase):
         self.assertIsNone(get_advertised_product_id(info))
         self.assertEqual(get_advertised_type(info), "Tuya BLE device (FD50)")
 
+    def test_fd50_unbound_known_product_id(self):
+        # Frame control 0x41 0x00, id type 0 (pid), length 8, pid in ASCII.
+        info = _discovery({SERVICE_DATA_UUID_FD50: b"\x41\x00\x00\x08yjzyyfqc"})
+        self.assertEqual(get_advertised_product_id(info), "yjzyyfqc")
+        self.assertEqual(get_advertised_type(info), "Orion DL026HA")
+
+    def test_fd50_unbound_unknown_product_id(self):
+        info = _discovery({SERVICE_DATA_UUID_FD50: b"\x41\x00\x00\x08abcd1234"})
+        self.assertEqual(get_advertised_type(info), "Unknown Tuya BLE (pid abcd1234)")
+
+    def test_fd50_bound_hides_product_id(self):
+        # Bound (0x08): the id field is an encrypted device id, even if it
+        # happens to look like text.
+        for payload in (
+            bytes.fromhex("490000080c9c105bc01d9f87"),
+            b"\x49\x00\x00\x08yjzyyfqc",
+        ):
+            info = _discovery({SERVICE_DATA_UUID_FD50: payload})
+            self.assertIsNone(get_advertised_product_id(info))
+            self.assertEqual(get_advertised_type(info), "Tuya BLE device (FD50, bound)")
+
+    def test_fd50_product_key_is_not_a_pid(self):
+        info = _discovery({SERVICE_DATA_UUID_FD50: b"\x41\x00\x01\x08abcd1234"})
+        self.assertIsNone(get_advertised_product_id(info))
+
     def test_local_name_used_when_no_product_id(self):
-        info = _discovery({SERVICE_DATA_UUID_FD50: b"\x00\x41"}, local_name="TY")
-        self.assertEqual(get_advertised_type(info), "TY")
+        info = _discovery({SERVICE_DATA_UUID_FD50: b"\x41\x00"}, local_name="Laundry lock")
+        self.assertEqual(get_advertised_type(info), "Laundry lock")
+
+    def test_default_ty_local_name_is_ignored(self):
+        info = _discovery({SERVICE_DATA_UUID_FD50: b"\x41\x00"}, local_name="TY")
+        self.assertEqual(get_advertised_type(info), "Tuya BLE device (FD50)")
 
     def test_no_name_at_all(self):
         info = _discovery()
@@ -93,7 +125,7 @@ class ReadableNameTests(unittest.IsolatedAsyncioTestCase):
         credentials = SimpleNamespace(
             category="xxx", product_id="unknown1", device_name=""
         )
-        info = _discovery({SERVICE_DATA_UUID_FD50: b"\x00"})
+        info = _discovery({SERVICE_DATA_UUID_FD50: b"\x41\x00"})
         name = await get_device_readable_name(info, _manager(credentials))
         self.assertEqual(name, "Tuya BLE device (FD50) A6869C")
 
