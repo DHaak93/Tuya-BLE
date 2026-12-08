@@ -231,6 +231,16 @@ ON_DEMAND_STALE_SECONDS = 120.0
 # How long to wait for the lock to answer a datapoint write before assuming
 # the link is dead and retrying once on a fresh connection.
 ON_DEMAND_REPLY_SECONDS = 6.0
+# HL Knob-2 style FD50 knob locks (ikphogdj and its DL026HA alias yjzyyfqc).
+# Commands connect on demand. These bound each connect attempt so a lock that
+# is asleep or out of proxy range fails with a clear error instead of hanging
+# through the 100-attempt connect loop.
+KNOB_LOCK_PRODUCTS = ("ikphogdj", "yjzyyfqc")
+KNOB_COMMAND_PRODUCTS = ("ikphogdj", "c6hfl8bt", "yjzyyfqc")
+KNOB_CONNECT_TIMEOUT_SECONDS = 30.0
+# Lock-reported record timestamps further than this from Home Assistant's
+# clock are treated as a wrong lock clock and replaced by the receive time.
+RECORD_CLOCK_TOLERANCE_SECONDS = 24 * 3600
 
 
 class TuyaBLEDevice:
@@ -251,6 +261,10 @@ class TuyaBLEDevice:
         self._expected_disconnect = False
         self._connected_callbacks: list[Callable[[], None]] = []
         self._callbacks: list[Callable[[list[TuyaBLEDataPoint]], None]] = []
+        # Called with datapoints that arrived in a time-stamped record
+        # report (FUN_RECEIVE_TIME_DP_V4): one call per real event on the
+        # lock, e.g. a fingerprint unlock, even when the value repeats.
+        self._record_callbacks: list[Callable[[list[TuyaBLEDataPoint]], None]] = []
         self._disconnected_callbacks: list[Callable[[], None]] = []
         self._current_seq_num = 1
         self._seq_num_lock = asyncio.Lock()
@@ -587,6 +601,28 @@ class TuyaBLEDevice:
             self._callbacks.remove(callback)
 
         self._callbacks.append(callback)
+        return unregister_callback
+
+    def _fire_record_callbacks(self, datapoints: list[TuyaBLEDataPoint]) -> None:
+        for callback in self._record_callbacks:
+            try:
+                callback(datapoints)
+            except Exception:  # noqa: BLE001 - one bad listener must not stop parsing
+                _LOGGER.exception("%s: Record callback failed", self.address)
+
+    def register_record_callback(
+        self, callback: Callable[[list[TuyaBLEDataPoint]], None]
+    ) -> Callable[[], None]:
+        """Register a callback for datapoints from time-stamped record reports.
+
+        Unlike register_callback, this fires once per event the lock records
+        (e.g. each fingerprint unlock), even if the value is unchanged.
+        """
+
+        def unregister_callback() -> None:
+            self._record_callbacks.remove(callback)
+
+        self._record_callbacks.append(callback)
         return unregister_callback
 
     def _fire_disconnected_callbacks(self) -> None:
@@ -1062,13 +1098,18 @@ class TuyaBLEDevice:
         wait_for_response: bool = True,
         # retry: int | None = None,
     ) -> None:
-        """Send packet to device and optional read response."""
+        """Send packet to device and optional read response.
+
+        Returns False if a response was expected and none arrived in time.
+        """
         if self._expected_disconnect:
-            return
+            return False
         await self._ensure_connected()
         if self._expected_disconnect:
-            return
-        await self._send_packet_while_connected(code, data, 0, wait_for_response)
+            return False
+        return await self._send_packet_while_connected(
+            code, data, 0, wait_for_response
+        )
 
     async def _send_response(
         self,
@@ -1817,6 +1858,127 @@ class TuyaBLEDevice:
 
         self._fire_callbacks(datapoints)
 
+    @staticmethod
+    def _decode_v4_value(
+        dp_type: TuyaBLEDataPointType, raw_value: bytes
+    ) -> bytes | bool | int | str:
+        match dp_type:
+            case TuyaBLEDataPointType.DT_RAW | TuyaBLEDataPointType.DT_BITMAP:
+                return raw_value
+            case TuyaBLEDataPointType.DT_BOOL:
+                return int.from_bytes(raw_value, "big") != 0
+            case TuyaBLEDataPointType.DT_VALUE | TuyaBLEDataPointType.DT_ENUM:
+                return int.from_bytes(raw_value, "big", signed=True)
+            case _:
+                return raw_value.decode(errors="replace")
+
+    @staticmethod
+    def _split_knob_time_report_v4(
+        data: bytes,
+    ) -> tuple[float, list[tuple[int, TuyaBLEDataPointType, bytes]]] | None:
+        """Split an HL Knob-2 / DL026HA FUN_RECEIVE_TIME_DP_V4 payload.
+
+        Seen on a real DL026HA (fingerprint unlocks, Dec 2026):
+            00000000 0c 0000 01 6b185edc | 0c 02 0004 00000000
+            <sn:4>  <flags:1> <0000:2> <time_type:1> <time> | DP records
+        time_type 1 is a 4-byte big-endian Unix time in seconds (0x6b185edc
+        is 2026-12-08 19:47:40 UTC); time_type 0 (13 ASCII digits, ms) is
+        accepted too, as in the V3 time reports. Each DP record is
+            <dp_id:1> <type:1> <len:2> <value:len>
+        and the records must use up the payload exactly.
+
+        Returns (lock timestamp, records), or None if the payload does not
+        match this layout.
+        """
+        if len(data) < 8 or data[0:4] != b"\x00\x00\x00\x00":
+            return None
+        pos = 7
+        match data[pos]:
+            case 1:
+                end = pos + 1 + 4
+                if end > len(data):
+                    return None
+                timestamp = float(int.from_bytes(data[pos + 1:end], "big"))
+            case 0:
+                end = pos + 1 + 13
+                if end > len(data):
+                    return None
+                try:
+                    timestamp = int(data[pos + 1:end].decode()) / 1000
+                except ValueError:
+                    return None
+            case _:
+                return None
+        pos = end
+
+        records: list[tuple[int, TuyaBLEDataPointType, bytes]] = []
+        while pos < len(data):
+            if pos + 4 > len(data):
+                return None
+            dp_id = data[pos]
+            try:
+                dp_type = TuyaBLEDataPointType(data[pos + 1])
+            except ValueError:
+                return None
+            data_len = int.from_bytes(data[pos + 2:pos + 4], "big")
+            pos += 4
+            if pos + data_len > len(data):
+                return None
+            records.append((dp_id, dp_type, bytes(data[pos:pos + data_len])))
+            pos += data_len
+        if not records:
+            return None
+        return (timestamp, records)
+
+    def _parse_knob_time_datapoints_v4(self, data: bytes) -> None:
+        """Parse a time-stamped V4 record report from an ikphogdj/yjzyyfqc.
+
+        The DPs go through the normal datapoint path (entities update), and
+        record callbacks fire so each event (e.g. a fingerprint unlock) can be
+        turned into a Home Assistant event even if the value repeats.
+        """
+        parsed = self._split_knob_time_report_v4(data)
+        if parsed is None:
+            _LOGGER.debug(
+                "%s: Unrecognized time-stamped V4 payload, trying the "
+                "plain V4 parser: %s",
+                self.address,
+                data.hex(),
+            )
+            self._parse_datapoints_v4(data)
+            return
+
+        lock_time, records = parsed
+        now = time.time()
+        if abs(lock_time - now) > RECORD_CLOCK_TOLERANCE_SECONDS:
+            _LOGGER.debug(
+                "%s: Lock clock looks wrong (%s); using receive time",
+                self.address,
+                lock_time,
+            )
+            lock_time = now
+
+        datapoints: list[TuyaBLEDataPoint] = []
+        for dp_id, dp_type, raw_value in records:
+            value = self._decode_v4_value(dp_type, raw_value)
+            _LOGGER.debug(
+                "%s: Received time-stamped V4 datapoint, id: %s, type: %s, "
+                "value: %s, at: %s",
+                self.address,
+                dp_id,
+                dp_type.name,
+                value,
+                time.ctime(lock_time),
+            )
+            self._datapoints._update_from_device(
+                dp_id, lock_time, 0, dp_type, value
+            )
+            datapoints.append(self._datapoints[dp_id])
+
+        self._last_dp_time = time.monotonic()
+        self._fire_callbacks(datapoints)
+        self._fire_record_callbacks(datapoints)
+
     def _handle_command_or_response(
         self, seq_num: int, response_to: int, code: TuyaBLECode, data: bytes
     ) -> None:
@@ -1914,6 +2076,15 @@ class TuyaBLEDevice:
                 self._parse_datapoints_v3(time.time(), flags, data, pos)
                 data = pack(">HBB", dp_seq_num, flags, 0)
                 asyncio.create_task(self._send_response(code, data, seq_num))
+
+            case TuyaBLECode.FUN_RECEIVE_TIME_DP_V4 if (
+                self.product_id in KNOB_LOCK_PRODUCTS
+            ):
+                # HL Knob-2 / DL026HA event records (e.g. fingerprint
+                # unlocks) carry a time header the generic V4 parsers do not
+                # understand.
+                self._parse_knob_time_datapoints_v4(data)
+                asyncio.create_task(self._send_response(code, bytes(0), seq_num))
 
             case TuyaBLECode.FUN_RECEIVE_DP_V4 | TuyaBLECode.FUN_RECEIVE_TIME_DP_V4:
                 self._parse_datapoints_v4(data)
@@ -2127,36 +2298,39 @@ class TuyaBLEDevice:
                 )
             return
 
-        if self.product_id in ("ikphogdj", "c6hfl8bt"):
+        if self.product_id in KNOB_COMMAND_PRODUCTS:
+            # Returns False if the lock did not acknowledge the write.
+            ok = True
             if 6 in datapoint_ids:
                 ikphogdj_unlock_v4_data = self._build_raykube_unlock_v4_data()
-                await self._send_packet(
+                ok = await self._send_packet(
                     TuyaBLECode.FUN_SENDER_DPS_V4, ikphogdj_unlock_v4_data, True
                 )
             elif 46 in datapoint_ids:
                 ikphogdj_lock_v4_data = bytes.fromhex("00000000012e00000101")
-                await self._send_packet(
+                ok = await self._send_packet(
                     TuyaBLECode.FUN_SENDER_DPS_V4, ikphogdj_lock_v4_data, True
                 )
             elif 33 in datapoint_ids:
                 # automatic_lock, confirmed real V4 format via HCI capture.
                 ikphogdj_autolock_v4_data = self._build_ikphogdj_v4_bool_data(33)
-                await self._send_packet(
+                ok = await self._send_packet(
                     TuyaBLECode.FUN_SENDER_DPS_V4, ikphogdj_autolock_v4_data, True
                 )
             elif set(datapoint_ids).issubset({31}):
                 for dp_id in datapoint_ids:
                     ikphogdj_v4_data = self._build_ikphogdj_v4_enum_data(dp_id)
-                    await self._send_packet(
+                    ok = await self._send_packet(
                         TuyaBLECode.FUN_SENDER_DPS_V4, ikphogdj_v4_data, True
-                    )
+                    ) and ok
             else:
                 _LOGGER.debug(
-                    "%s: Skipping unsupported ikphogdj/c6hfl8bt datapoint write: %s",
+                    "%s: Skipping unsupported ikphogdj/c6hfl8bt/yjzyyfqc "
+                    "datapoint write: %s",
                     self.address,
                     datapoint_ids,
                 )
-            return
+            return ok
 
         if self.product_id == "j3n6jw2y" and self._protocol_version != 3:
             if 78 in datapoint_ids:
@@ -2195,9 +2369,10 @@ class TuyaBLEDevice:
         """
         if not self.ble_unlock_check:
             raise TuyaBLEDeviceError(
-                "This TuyaOS FD50 lock (Raykube/hc7n0urm, ikphogdj, "
-                "c6hfl8bt, nglqaett, qymgyczo) requires the device-specific ble_unlock_check "
-                "value in tuya_local_ble/devices.json"
+                "Remote unlock needs this lock's ble_unlock_check value "
+                "from Tuya Cloud. Add it under Settings > Devices & services "
+                "> Tuya Local BLE > this device > Configure, or in "
+                "tuya_local_ble/devices.json"
             )
 
         try:
@@ -2208,7 +2383,10 @@ class TuyaBLEDevice:
             ) from exc
 
         if len(check) < 19:
-            raise TuyaBLEDataLengthError()
+            raise TuyaBLEDeviceError(
+                "ble_unlock_check is too short: it must decode to at least "
+                "19 bytes (copy the whole value from Tuya Cloud)"
+            )
 
         prefix = check[2:4]
         check_code = check[4:12]
@@ -2266,6 +2444,65 @@ class TuyaBLEDevice:
             + value
         )
 
+    async def _send_knob_command(self, datapoint_ids: list[int]) -> None:
+        """Send a command to an HL Knob-2 / DL026HA, connecting first.
+
+        The lock drops the BLE link a few seconds after every unlock and the
+        reconnect takes a few more, so a command often finds no link. Connect
+        first (bounded), send, and if the connect fails or the lock does not
+        acknowledge, drop the link and retry once on a fresh connection.
+        """
+        if 6 in datapoint_ids:
+            # Fail fast on missing/invalid ble_unlock_check: a configuration
+            # error, not worth waking the lock for.
+            self._build_raykube_unlock_v4_data()
+
+        for attempt in (1, 2):
+            try:
+                async with asyncio.timeout(KNOB_CONNECT_TIMEOUT_SECONDS):
+                    await self._ensure_connected()
+            except (TimeoutError, *BLEAK_EXCEPTIONS) as exc:
+                _LOGGER.debug(
+                    "%s: Could not connect for command %s (attempt %s): %r",
+                    self.address,
+                    datapoint_ids,
+                    attempt,
+                    exc,
+                )
+                await self.soft_disconnect()
+                continue
+            if self._expected_disconnect:
+                raise TuyaBLEDeviceError(
+                    "The lock integration is shutting down; command not sent"
+                )
+            try:
+                ok = await self._send_datapoints_v3(datapoint_ids)
+            except BLEAK_EXCEPTIONS as exc:
+                _LOGGER.debug(
+                    "%s: Command %s failed (attempt %s): %r",
+                    self.address,
+                    datapoint_ids,
+                    attempt,
+                    exc,
+                )
+                ok = False
+            if ok is not False:
+                return
+            _LOGGER.warning(
+                "%s: No acknowledgement for command %s (attempt %s); "
+                "reconnecting",
+                self.address,
+                datapoint_ids,
+                attempt,
+            )
+            await self.soft_disconnect()
+
+        raise TuyaBLEDeviceError(
+            "The lock did not respond over Bluetooth after a reconnect and "
+            "retry. It may be asleep or out of range of the Bluetooth proxy: "
+            "touch the lock to wake it and try again."
+        )
+
     async def _send_datapoints(self, datapoint_ids: list[int]) -> None:
         """Send new values of datapoints to the device."""
         if self.product_id in ("hc7n0urm", "y2yaegze", "nglqaett", "qymgyczo", "2ufqcqqi") and 6 in datapoint_ids:
@@ -2291,13 +2528,16 @@ class TuyaBLEDevice:
             await self._send_datapoints_v3(datapoint_ids)
             return
 
-        if self.product_id in ("ikphogdj", "c6hfl8bt") and (
+        if self.product_id in KNOB_COMMAND_PRODUCTS and (
             6 in datapoint_ids
             or 46 in datapoint_ids
             or 33 in datapoint_ids
             or set(datapoint_ids).issubset({31})
         ):
-            await self._send_datapoints_v3(datapoint_ids)
+            if self.product_id in KNOB_LOCK_PRODUCTS:
+                await self._send_knob_command(datapoint_ids)
+            else:
+                await self._send_datapoints_v3(datapoint_ids)
             return
 
         if self.is_advertisement_gated:

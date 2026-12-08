@@ -1,7 +1,7 @@
 """The Tuya BLE integration."""
 from __future__ import annotations
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import logging
 import re
@@ -32,6 +32,7 @@ from .const import (
     DEVICE_DEF_MANUFACTURER,
     DOMAIN,
     FINGERBOT_BUTTON_EVENT,
+    LOCK_EVENT,
     SET_DISCONNECTED_DELAY,
 )
 
@@ -95,6 +96,35 @@ class TuyaBLEEntity(CoordinatorEntity):
         """Handle updated data from the coordinator."""
         self.async_write_ha_state()
         
+# Datapoints that the lock reports as event records, per product, and the
+# unlock method each one stands for. The DP value is the user/slot number.
+LOCK_EVENT_DPS: dict[str, dict[int, str]] = {
+    # DP 12 unlock_fingerprint: value is the fingerprint slot (0, 1, ...).
+    "ikphogdj": {12: "fingerprint"},
+    "yjzyyfqc": {12: "fingerprint"},
+}
+
+
+def build_lock_event_data(
+    device: TuyaBLEDevice,
+    ha_device_id: str | None,
+    method: str,
+    record: TuyaBLEDataPoint,
+) -> dict:
+    """Event data for LOCK_EVENT."""
+    return {
+        "device_id": ha_device_id,
+        "address": device.address,
+        "tuya_device_id": device.device_id,
+        "method": method,
+        "slot": record.value,
+        "dp_id": record.id,
+        "timestamp": datetime.fromtimestamp(
+            record.timestamp, timezone.utc
+        ).isoformat(),
+    }
+
+
 class TuyaBLECoordinator(DataUpdateCoordinator[None]):
     """Data coordinator for receiving Tuya BLE updates."""
 
@@ -123,6 +153,7 @@ class TuyaBLECoordinator(DataUpdateCoordinator[None]):
         device.register_connected_callback(self._async_handle_connect)
         device.register_callback(self._async_handle_update)
         device.register_disconnected_callback(self._async_handle_disconnect)
+        device.register_record_callback(self._async_handle_record)
 
     @property
     def connected(self) -> bool:
@@ -152,6 +183,30 @@ class TuyaBLECoordinator(DataUpdateCoordinator[None]):
                             CONF_DEVICE_ID: self._device.device_id,
                         },
                     )
+
+    @callback
+    def _async_handle_record(self, records: list[TuyaBLEDataPoint]) -> None:
+        """Fire LOCK_EVENT for lock event records (e.g. fingerprint unlocks)."""
+        methods = LOCK_EVENT_DPS.get(self._device.product_id)
+        if not methods:
+            return
+        for record in records:
+            method = methods.get(record.id)
+            if method is None:
+                continue
+            self.hass.bus.async_fire(
+                LOCK_EVENT,
+                build_lock_event_data(
+                    self._device, self._ha_device_id(), method, record
+                ),
+            )
+
+    def _ha_device_id(self) -> str | None:
+        """Home Assistant device registry id of this lock, if registered."""
+        entry = dr.async_get(self.hass).async_get_device(
+            identifiers={(DOMAIN, self._device.address)}
+        )
+        return entry.id if entry else None
 
     @callback
     def _set_disconnected(self, _: None) -> None:

@@ -106,6 +106,10 @@ class HASSTuyaBLEDeviceManager(AbstaractTuyaBLEDeviceManager):
                 credentials.get(CONF_BLE_UNLOCK_CHECK, ""),
                 credentials.get(CONF_SEC_KEY) or None,
             )
+            # A ble_unlock_check entered in the options flow wins over the
+            # (often missing) devices.json value.
+            if self._data.get(CONF_BLE_UNLOCK_CHECK):
+                result.ble_unlock_check = self._data[CONF_BLE_UNLOCK_CHECK]
             _LOGGER.debug("Retrieved: %s", result)
 
         return result

@@ -28,6 +28,7 @@ from homeassistant.const import (
 from .const import CONF_KEEP_CONNECTED, DOMAIN
 from .devices import TuyaBLEData, TuyaBLEEntity, TuyaBLEProductInfo
 from .tuya_ble import TuyaBLEDataPointType, TuyaBLEDevice
+from .tuya_ble.exceptions import TuyaBLEError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -411,11 +412,28 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity):
 
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock the device."""
-        await self._set_lock_state(LockState.LOCKED)
+        await self._set_lock_state_or_raise(LockState.LOCKED)
 
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock the device."""
-        await self._set_lock_state(LockState.UNLOCKED)
+        await self._set_lock_state_or_raise(LockState.UNLOCKED)
+
+    async def _set_lock_state_or_raise(self, state: str) -> None:
+        """Send a lock command; report Tuya BLE errors as readable HA errors.
+
+        Without this a failed command left the entity stuck in
+        locking/unlocking and showed "BLE device returned error code 0".
+        """
+        try:
+            await self._set_lock_state(state)
+        except TuyaBLEError as exc:
+            self._target_state = None
+            self._update_attrs()
+            self.async_write_ha_state()
+            raise HomeAssistantError(
+                f"{'Lock' if state == LockState.LOCKED else 'Unlock'} "
+                f"failed: {exc}"
+            ) from exc
 
     async def _set_lock_state(self, state: str) -> None:
         if state == LockState.UNLOCKED:

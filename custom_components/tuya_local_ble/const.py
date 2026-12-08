@@ -49,3 +49,7 @@ FINGERBOT_MODE_PUSH: Final = "push"
 FINGERBOT_MODE_SWITCH: Final = "switch"
 FINGERBOT_MODE_PROGRAM: Final = "program"
 FINGERBOT_BUTTON_EVENT: Final = "fingerbot_button_pressed"
+
+# Fired on the Home Assistant bus for each lock event the lock records, e.g.
+# every fingerprint unlock (even when the same finger is used twice).
+LOCK_EVENT: Final = "tuya_local_ble_lock_event"

@@ -57,3 +57,46 @@ been checked on a DL026HA.
 
 Compare against the DL026HA's DP list from Tuya IoT Platform → Device Debugging, or
 with debug logging for `custom_components.tuya_local_ble`.
+
+## Verified on a real DL026HA (Dec 2026, `0.1.1-dh3`)
+
+Lock state (DP 47), battery (DP 8) and auto-lock work. The following was fixed
+after debug logs from a real lock:
+
+- **Fingerprint unlocks.** The lock reports them as `FUN_RECEIVE_TIME_DP_V4`
+  records, e.g. `000000000c0000016b185edc 0c02000400000000`: a 12-byte header
+  (`sn:4`, `flags:1`, `00 00`, `time_type=01`, 4-byte Unix time in seconds),
+  then normal V4 DP records (`dp_id:1 type:1 len:2 value`). DP 12 holds the
+  fingerprint slot (0 = first enrolled finger). These are now parsed for
+  `ikphogdj`/`yjzyyfqc` only. The DPs update the **Last Fingerprint Slot**
+  sensor, and every record fires a `tuya_local_ble_lock_event` event:
+
+  ```yaml
+  event_type: tuya_local_ble_lock_event
+  data:
+    device_id: <Home Assistant device id>
+    address: 29:11:5F:A6:86:9C
+    tuya_device_id: <Tuya device id>
+    method: fingerprint
+    slot: 0
+    dp_id: 12
+    timestamp: "2026-12-08T19:47:40+00:00"   # from the lock's clock
+  ```
+
+  The event fires on every unlock, even when the same finger is used twice in
+  a row; the sensor state only changes when the slot changes.
+- **Remote unlock/lock raised "BLE device returned error code 0".** The
+  `yjzyyfqc` alias was missing from the command path, so commands fell through
+  to a generic "protocol 3 only" branch and failed without sending anything.
+  Commands now connect first (30 s per attempt). If the connect fails or the lock
+  does not acknowledge, the integration reconnects and retries once, then
+  reports a clear "asleep or out of range" error.
+- **Remote unlock needs `ble_unlock_check`.** Enter it under
+  *Settings > Devices & services > Tuya Local BLE > (the lock) > Configure*.
+  No need to re-add the device. Get it from the Tuya IoT Platform API Explorer:
+  `GET /v1.0/devices/{device_id}/status` (Smart Home Basic Service) or
+  `GET /v1.0/iot-03/devices/{device_id}/status` (IoT Core), status code
+  `ble_unlock_check`. Copy the whole base64 value.
+- **Battery state (DP 9)** is not sent over BLE by this lock, so the sensor was
+  removed for `yjzyyfqc`. It always showed "Unknown" next to the real battery %.
+  Delete the leftover entity in Home Assistant if it stays as "unavailable".

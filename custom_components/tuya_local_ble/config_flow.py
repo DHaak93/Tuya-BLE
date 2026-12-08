@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 from typing import Any
 
@@ -48,6 +50,24 @@ SUPPORTED_SERVICE_UUIDS = {
     SERVICE_UUID,
     "0000fd50-0000-1000-8000-00805f9b34fb",
 }
+
+def normalize_ble_unlock_check(value: str | None) -> str | None:
+    """Return a cleaned ble_unlock_check, "" for none, or None if invalid.
+
+    The value is the base64 Tuya status string; the remote-unlock frame needs
+    at least 19 decoded bytes (see TuyaBLEDevice._build_raykube_unlock_v4_data).
+    """
+    value = "".join((value or "").split()).strip("\"'")
+    if not value:
+        return ""
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if len(decoded) < 19:
+        return None
+    return value
+
 
 class TuyaBLEConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Tuya BLE."""
@@ -251,16 +271,24 @@ class TuyaBLEOptionsFlow(ScheduleOptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage connection behavior without changing schedule state."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            # Preserve existing credential/options keys written at setup time.
-            options = dict(self.config_entry.options)
-            options[CONF_KEEP_CONNECTED] = bool(
-                user_input.get(CONF_KEEP_CONNECTED, False)
+            unlock_check = normalize_ble_unlock_check(
+                user_input.get(CONF_BLE_UNLOCK_CHECK)
             )
-            options[CONF_POLL_INTERVAL] = int(
-                user_input.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
-            )
-            return self.async_create_entry(title="", data=options)
+            if unlock_check is None:
+                errors[CONF_BLE_UNLOCK_CHECK] = "invalid_ble_unlock_check"
+            else:
+                # Preserve existing credential/options keys written at setup time.
+                options = dict(self.config_entry.options)
+                options[CONF_KEEP_CONNECTED] = bool(
+                    user_input.get(CONF_KEEP_CONNECTED, False)
+                )
+                options[CONF_POLL_INTERVAL] = int(
+                    user_input.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
+                )
+                options[CONF_BLE_UNLOCK_CHECK] = unlock_check
+                return self.async_create_entry(title="", data=options)
 
         return self.async_show_form(
             step_id="connection_options",
@@ -280,6 +308,16 @@ class TuyaBLEOptionsFlow(ScheduleOptionsFlow):
                             )
                         ),
                     ): vol.All(vol.Coerce(int), vol.Range(min=0, max=1440)),
+                    vol.Optional(
+                        CONF_BLE_UNLOCK_CHECK,
+                        description={
+                            "suggested_value": self.config_entry.options.get(
+                                CONF_BLE_UNLOCK_CHECK
+                            )
+                            or ""
+                        },
+                    ): str,
                 }
             ),
+            errors=errors,
         )

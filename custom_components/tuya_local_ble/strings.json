@@ -42,14 +42,16 @@
       },
       "connection_options": {
         "title": "Tuya BLE options",
-        "description": "Optional connection behavior. Keep connected is mainly useful for battery locks (e.g. Raykube) when you want live reverse sync; default is off.",
+        "description": "Optional connection behavior. Keep connected is mainly useful for battery locks (e.g. Raykube) when you want live reverse sync; default is off. For HL Knob-2 / Orion DL026HA style locks, paste the lock's ble_unlock_check value from Tuya Cloud to enable remote unlock.",
         "data": {
           "keep_connected": "Keep connected (24/7)",
-          "poll_interval": "Poll interval (minutes, 0 = off)"
+          "poll_interval": "Poll interval (minutes, 0 = off)",
+          "ble_unlock_check": "BLE unlock check (from Tuya Cloud)"
         },
         "data_description": {
           "keep_connected": "When enabled, maintain a persistent BLE session with periodic keepalive (like Gimdow). When disabled, connect on demand and use advertisement refresh. Prefer ESPHome BLE proxies if enabling this.",
-          "poll_interval": "Minutes between automatic status refreshes (connect, read, disconnect). 0 disables polling. Useful for sleepy battery devices so values like battery level stay current without interacting with the device. Ignored while Keep connected is on."
+          "poll_interval": "Minutes between automatic status refreshes (connect, read, disconnect). 0 disables polling. Useful for sleepy battery devices so values like battery level stay current without interacting with the device. Ignored while Keep connected is on.",
+          "ble_unlock_check": "Base64 value of the lock's ble_unlock_check status from Tuya Cloud (device status API or Device Debugging). Needed for remote unlock on Raykube, HL Knob-2 and Orion DL026HA locks. Leave empty if not used."
         }
       },
       "manage_schedules": {
@@ -108,7 +110,8 @@
     },
     "error": {
       "schedule_change_failed": "The schedule change could not be confirmed. See the details above and check the timer before retrying.",
-      "start_date_required": "Select the first watering date."
+      "start_date_required": "Select the first watering date.",
+      "invalid_ble_unlock_check": "ble_unlock_check must be the base64 value from Tuya Cloud and decode to at least 19 bytes."
     }
   },
   "entity": {
