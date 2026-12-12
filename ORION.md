@@ -144,3 +144,13 @@ The DL026HA's cloud schema has only `mute` and `normal` for DP 31, but the
 select offered `mute/low/normal/high`. Choosing "normal" sent 2, a value the
 lock does not have, and the lock's real "normal" (1) showed as "low". The
 options are now `mute`, `normal`.
+
+### DL018HA status reports (`0.1.1-dh5`)
+
+A real DL018HA connected and paired on the first try, but every status report
+was dropped as "unrecognized ikphogdj V4 payload". Its reports start with
+`00 f0 00 00` where the HL Knob-2 / DL026HA send `00 00 00 00`; the rest of the
+frame (`<counter> 80 <kind> <dp_id> <type> <len:2> <value>`) is the same. The
+parser now also accepts a non-zero first word when the one DP record fills the
+frame exactly. Frames seen: battery 55 % (DP 8), auto-lock off (DP 33),
+auto-lock delay 60 (DP 36), volume on (DP 31), locked (DP 47 = 0).

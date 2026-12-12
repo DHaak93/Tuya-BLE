@@ -197,3 +197,41 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# Status reports from a real DL018HA right after connecting (12 Dec 2026).
+# The first word is 00 f0 00 00, not zero as on the HL Knob-2 / DL026HA.
+DL018HA_STATUS = {
+    "00f000000080000802000400000037": (8, 55),  # battery %
+    "00f000000080002001000100": (32, False),  # reverse_lock
+    "00f00000008000240200040000003c": (36, 60),  # auto_lock_time
+    "00f000000080002101000100": (33, False),  # automatic_lock
+    "00f000000080001f04000101": (31, 1),  # beep_volume: on
+    "00f000000080002f01000100": (47, False),  # lock_motor_state: locked
+}
+
+
+class DL018HAReportTests(unittest.TestCase):
+    def test_status_reports_with_non_zero_first_word(self):
+        device = make_device(DL018HA)
+        for frame, (dp_id, value) in DL018HA_STATUS.items():
+            device._parse_ikphogdj_datapoints_v4(bytes.fromhex(frame))
+            self.assertEqual(device.datapoints[dp_id].value, value, frame)
+
+    def test_non_zero_first_word_needs_exact_length(self):
+        device = make_device(DL018HA)
+        with patch.object(transport._LOGGER, "disabled", True):
+            device._parse_ikphogdj_datapoints_v4(
+                bytes.fromhex("00f000000080000802000400000037" + "00")
+            )
+            device._parse_ikphogdj_datapoints_v4(
+                bytes.fromhex("00f0000000800008020004000000")
+            )
+        self.assertIsNone(device.datapoints[8])
+
+    def test_zero_first_word_unchanged(self):
+        device = make_device("yjzyyfqc")
+        device._parse_ikphogdj_datapoints_v4(
+            bytes.fromhex("000000000180000802000400000064")
+        )
+        self.assertEqual(device.datapoints[8].value, 100)
