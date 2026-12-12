@@ -29,6 +29,7 @@ from .const import CONF_KEEP_CONNECTED, DOMAIN
 from .devices import TuyaBLEData, TuyaBLEEntity, TuyaBLEProductInfo
 from .tuya_ble import TuyaBLEDataPointType, TuyaBLEDevice
 from .tuya_ble.exceptions import TuyaBLEError
+from .tuya_ble.tuya_ble import KNOB_LOCK_PRODUCTS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ TuyaBLELockIsAvailable = Callable[["TuyaBLELock", TuyaBLEProductInfo], bool] | N
 # Battery locks that sleep between commands: report state optimistically after
 # a command, linger on the connection briefly, and stay "available" so HA lets
 # the command path connect on demand.
-OPTIMISTIC_PRODUCTS = ("ikphogdj", "j3n6jw2y", "yjzyyfqc")
+OPTIMISTIC_PRODUCTS = (*KNOB_LOCK_PRODUCTS, "j3n6jw2y")
 
 from typing import Any
 
@@ -172,6 +173,42 @@ mapping: dict[str, TuyaBLECategoryLockMapping] = {
                     # auto-lock events - dp 46 (manual_lock) only fires on
                     # commanded actions. Polarity confirmed twice: dp47=1
                     # after unlock, dp47=0 after lock/auto-lock.
+                    dp_id=47,
+                    value_means_locked=False,
+                    dp_id_nop=52,
+                    keep_connect=False,
+                    keep_connect_timer=60,
+                    description=LockEntityDescription(
+                        key="manual_lock"
+                    ),
+                ),
+            ],
+            "qo5lsfsn":  # Orion DL018HA fingerprint deadbolt (Bunnings AU) - same jtmspro schema as DL026HA
+            [
+                TuyaBLELockMapping(
+                    dp_id_unlock=6,
+                    dp_id_lock=46,
+                    # Same DPs as the DL026HA (cloud schema has 46, 47 and
+                    # 71 ble_unlock_check). dp 47 polarity is taken from the
+                    # HL Knob-2/DL026HA and is not yet checked on this model.
+                    dp_id=47,
+                    value_means_locked=False,
+                    dp_id_nop=52,
+                    keep_connect=False,
+                    keep_connect_timer=60,
+                    description=LockEntityDescription(
+                        key="manual_lock"
+                    ),
+                ),
+            ],
+            "xgh903ia":  # Orion DL033HA fingerprint lever (Bunnings AU) - same jtmspro schema as DL026HA
+            [
+                TuyaBLELockMapping(
+                    dp_id_unlock=6,
+                    dp_id_lock=46,
+                    # Same DPs as the DL026HA (cloud schema has 46, 47 and
+                    # 71 ble_unlock_check). dp 47 polarity is taken from the
+                    # HL Knob-2/DL026HA and is not yet checked on this model.
                     dp_id=47,
                     value_means_locked=False,
                     dp_id_nop=52,

@@ -74,7 +74,7 @@
 
   Some newer Tuya BLE devices use Tuya's "new-security" login (security flags `0x0E`/`0x0F`): they drop the connection right after `FUN_SENDER_DEVICE_INFO` unless the keys are derived from the per-device `sec_key` as well as the `local_key`. Add `"sec_key": "<16 characters>"` to the device's entry in `devices.json` (or the optional field in the UI setup form) for these devices. `sec_key` is not returned by the Tuya OpenAPI/TinyTuya; it comes from the Tuya / Smart Life mobile app API (`secKey` on the device). Leave it out for every other device. See [`docs/evanshow-lever-lock-sec-key.md`](docs/evanshow-lever-lock-sec-key.md).
 
-  HL Knob-2 (`ikphogdj`) and Orion DL026HA (`yjzyyfqc`) devices also require the device-specific `ble_unlock_check` value for remote unlock, either in `devices.json` or in the device's **Configure** (options) dialog. Fingerprint unlocks on these locks fire a `tuya_local_ble_lock_event` event (`method: fingerprint`, `slot`) for automations; see [`ORION.md`](ORION.md). Without it, locking may work but unlocking will fail before a BLE command is built. See [`docs/hl-knob-2-ikphogdj.md`](docs/hl-knob-2-ikphogdj.md).
+  HL Knob-2 (`ikphogdj`) and Orion DL026HA (`yjzyyfqc`), DL018HA (`qo5lsfsn`) and DL033HA (`xgh903ia`) devices also require the device-specific `ble_unlock_check` value for remote unlock, either in `devices.json` or in the device's **Configure** (options) dialog. Fingerprint unlocks on these locks fire a `tuya_local_ble_lock_event` event (`method: fingerprint`, `slot`) for automations; see [`ORION.md`](ORION.md). Without it, locking may work but unlocking will fail before a BLE command is built. See [`docs/hl-knob-2-ikphogdj.md`](docs/hl-knob-2-ikphogdj.md).
 </p>
 
 <h2 align="center">Supported Devices</h2>

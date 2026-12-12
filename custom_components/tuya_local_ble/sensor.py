@@ -111,6 +111,24 @@ class TuyaBLECategorySensorMapping:
     mapping: list[TuyaBLESensorMapping] | None = None
 
 
+# dp 21 alarm_lock on the Orion DL018HA / DL033HA, in cloud schema order.
+ORION_ALARM_OPTIONS = [
+    "wrong_finger",
+    "wrong_password",
+    "wrong_card",
+    "wrong_face",
+    "tongue_bad",
+    "too_hot",
+    "unclosed_time",
+    "tongue_not_out",
+    "pry",
+    "key_in",
+    "low_battery",
+    "power_off",
+    "shock",
+    "defense",
+]
+
 mapping: dict[str, TuyaBLECategorySensorMapping] = {
     "co2bj": TuyaBLECategorySensorMapping(
         products={
@@ -335,6 +353,62 @@ mapping: dict[str, TuyaBLECategorySensorMapping] = {
                         key="last_fingerprint_unlock_slot",
                         icon="mdi:fingerprint",
                         entity_category=EntityCategory.DIAGNOSTIC,
+                    ),
+                ),
+            ],
+            "qo5lsfsn":  # Orion DL018HA fingerprint deadbolt (Bunnings AU) - same jtmspro schema as DL026HA
+            [
+                TuyaBLEBatteryMapping(
+                    # dp 8 (residual_electricity), as on the DL026HA.
+                    dp_id=8,
+                ),
+                TuyaBLESensorMapping(
+                    # dp 12 (unlock_fingerprint): slot index of the last
+                    # fingerprint unlock, as on the DL026HA.
+                    dp_id=12,
+                    description=SensorEntityDescription(
+                        key="last_fingerprint_unlock_slot",
+                        icon="mdi:fingerprint",
+                        entity_category=EntityCategory.DIAGNOSTIC,
+                    ),
+                ),
+                TuyaBLESensorMapping(
+                    # dp 21 (alarm_lock): last alarm the lock raised. Enum
+                    # order from the cloud schema; the value is its index.
+                    dp_id=21,
+                    description=SensorEntityDescription(
+                        key="alarm_lock",
+                        icon="mdi:alarm-light",
+                        device_class=SensorDeviceClass.ENUM,
+                        options=ORION_ALARM_OPTIONS,
+                    ),
+                ),
+            ],
+            "xgh903ia":  # Orion DL033HA fingerprint lever (Bunnings AU) - same jtmspro schema as DL026HA
+            [
+                TuyaBLEBatteryMapping(
+                    # dp 8 (residual_electricity), as on the DL026HA.
+                    dp_id=8,
+                ),
+                TuyaBLESensorMapping(
+                    # dp 12 (unlock_fingerprint): slot index of the last
+                    # fingerprint unlock, as on the DL026HA.
+                    dp_id=12,
+                    description=SensorEntityDescription(
+                        key="last_fingerprint_unlock_slot",
+                        icon="mdi:fingerprint",
+                        entity_category=EntityCategory.DIAGNOSTIC,
+                    ),
+                ),
+                TuyaBLESensorMapping(
+                    # dp 21 (alarm_lock): last alarm the lock raised. Enum
+                    # order from the cloud schema; the value is its index.
+                    dp_id=21,
+                    description=SensorEntityDescription(
+                        key="alarm_lock",
+                        icon="mdi:alarm-light",
+                        device_class=SensorDeviceClass.ENUM,
+                        options=ORION_ALARM_OPTIONS,
                     ),
                 ),
             ],

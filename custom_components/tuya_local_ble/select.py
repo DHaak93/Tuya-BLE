@@ -25,6 +25,7 @@ from .const import (
 )
 from .devices import TuyaBLEData, TuyaBLEEntity, TuyaBLEProductInfo
 from .tuya_ble import TuyaBLEDataPointType, TuyaBLEDevice
+from .tuya_ble.tuya_ble import KNOB_LOCK_PRODUCTS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -196,9 +197,42 @@ mapping: dict[str, TuyaBLECategorySelectMapping] = {
             ],
             "yjzyyfqc":  # Orion DL026HA (Bunnings AU) - alias of ikphogdj HL Knob-2, DPs not independently verified
             [
-                # dp 31 (beep_volume) confirmed present in cloud DP schema.
+                # dp 31 (beep_volume): the DL026HA cloud schema has only two
+                # values, mute and normal. The select writes the option's
+                # index, so a four-option list sent "normal" as 2 (invalid).
                 # dp 48 (lock_direction) confirmed NOT a valid datapoint for
                 # this product - not present in cloud properties, removed.
+                TuyaBLESelectMapping(
+                    dp_id=31,
+                    description=SelectEntityDescription(
+                        key="beep_volume",
+                        options=[
+                            "mute",
+                            "normal",
+                        ],
+                        entity_category=EntityCategory.CONFIG,
+                    ),
+                ),
+            ],
+            "qo5lsfsn":  # Orion DL018HA fingerprint deadbolt (Bunnings AU) - same jtmspro schema as DL026HA
+            [
+                # dp 31 (beep_volume): cloud schema enum is OFF, ON.
+                TuyaBLESelectMapping(
+                    dp_id=31,
+                    description=SelectEntityDescription(
+                        key="beep_volume",
+                        options=[
+                            "off",
+                            "on",
+                        ],
+                        entity_category=EntityCategory.CONFIG,
+                    ),
+                ),
+            ],
+            "xgh903ia":  # Orion DL033HA fingerprint lever (Bunnings AU) - same jtmspro schema as DL026HA
+            [
+                # dp 31 (beep_volume): cloud schema enum is mute, low, normal,
+                # high.
                 TuyaBLESelectMapping(
                     dp_id=31,
                     description=SelectEntityDescription(
@@ -428,7 +462,7 @@ class TuyaBLESelect(TuyaBLEEntity, SelectEntity):
     def _is_raykube_sticky_select(self) -> bool:
         if self._device.product_id == "hc7n0urm":
             return self._mapping.dp_id in (31, 48)
-        if self._device.product_id in ("ikphogdj", "yjzyyfqc"):
+        if self._device.product_id in KNOB_LOCK_PRODUCTS:
             return self._mapping.dp_id in (31, 48)
         return False
 
