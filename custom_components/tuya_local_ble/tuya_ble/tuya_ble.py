@@ -1802,7 +1802,15 @@ class TuyaBLEDevice:
         """
         datapoints: list[TuyaBLEDataPoint] = []
 
-        if len(data) < 11 or data[0:4] != b"\x00\x00\x00\x00" or data[5] != 0x80:
+        # The Orion DL018HA sends a non-zero first word (00 f0 00 00 seen on a
+        # real lock, 12 Dec 2026) with the same layout after it. Accept that
+        # only when the single DP record fills the frame exactly, so other V4
+        # bodies are not misread.
+        header_ok = len(data) >= 11 and data[5] == 0x80 and (
+            data[0:4] == b"\x00\x00\x00\x00"
+            or len(data) == 11 + int.from_bytes(data[9:11], "big")
+        )
+        if not header_ok:
             _LOGGER.debug(
                 "%s: Ignoring unrecognized ikphogdj V4 payload: %s",
                 self.address,
