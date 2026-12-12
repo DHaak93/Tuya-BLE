@@ -112,6 +112,8 @@ class TuyaBLECategorySensorMapping:
 
 
 # dp 21 alarm_lock on the Orion DL018HA / DL033HA, in cloud schema order.
+# The DL018HA has one more value (wrong_unlock) than the DL033HA; keeping it
+# for both stops an index the list lacks from reaching the enum sensor.
 ORION_ALARM_OPTIONS = [
     "wrong_finger",
     "wrong_password",
@@ -127,6 +129,7 @@ ORION_ALARM_OPTIONS = [
     "power_off",
     "shock",
     "defense",
+    "wrong_unlock",
 ]
 
 mapping: dict[str, TuyaBLECategorySensorMapping] = {

@@ -83,7 +83,8 @@ class EntityMappingTests(unittest.TestCase):
             # Cloud schema order of alarm_lock (DP 21).
             self.assertEqual(dps[21].description.options[0], "wrong_finger")
             self.assertEqual(dps[21].description.options[10], "low_battery")
-            self.assertEqual(len(dps[21].description.options), 14)
+            self.assertEqual(dps[21].description.options[14], "wrong_unlock")
+            self.assertEqual(len(dps[21].description.options), 15)
 
     def test_volume_options_follow_each_cloud_schema(self):
         def options(pid):
