@@ -19,6 +19,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .const import DOMAIN
 from .devices import TuyaBLEData, TuyaBLEEntity, TuyaBLEProductInfo
 from .tuya_ble import TuyaBLEDataPointType, TuyaBLEDevice
+from .tuya_ble.tuya_ble import KNOB_LOCK_PRODUCTS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -184,6 +185,26 @@ mapping: dict[str, TuyaBLECategorySwitchMapping] = {
                 ),
             ],
             "yjzyyfqc": [  # Orion DL026HA (Bunnings AU) - alias of ikphogdj HL Knob-2, DPs not independently verified
+                TuyaBLESwitchMapping(
+                    dp_id=33,
+                    description=SwitchEntityDescription(
+                        key="automatic_lock",
+                        icon="mdi:lock-clock",
+                        entity_category=EntityCategory.CONFIG,
+                    ),
+                ),
+            ],
+            "qo5lsfsn": [  # Orion DL018HA fingerprint deadbolt (Bunnings AU) - same jtmspro schema as DL026HA
+                TuyaBLESwitchMapping(
+                    dp_id=33,
+                    description=SwitchEntityDescription(
+                        key="automatic_lock",
+                        icon="mdi:lock-clock",
+                        entity_category=EntityCategory.CONFIG,
+                    ),
+                ),
+            ],
+            "xgh903ia": [  # Orion DL033HA fingerprint lever (Bunnings AU) - same jtmspro schema as DL026HA
                 TuyaBLESwitchMapping(
                     dp_id=33,
                     description=SwitchEntityDescription(
@@ -479,7 +500,7 @@ class TuyaBLESwitch(TuyaBLEEntity, SwitchEntity):
             new_value = True
         if datapoint:
             self._hass.create_task(datapoint.set_value(new_value))
-            if self._device.product_id in ("ikphogdj", "yjzyyfqc") and self._mapping.dp_id == 33:
+            if self._device.product_id in KNOB_LOCK_PRODUCTS and self._mapping.dp_id == 33:
                 # automatic_lock: linger briefly (local BLE only, no cloud) to
                 # catch any resulting lock-state push before the device
                 # disconnects itself due to inactivity.
@@ -511,7 +532,7 @@ class TuyaBLESwitch(TuyaBLEEntity, SwitchEntity):
             new_value = False
         if datapoint:
             self._hass.create_task(datapoint.set_value(new_value))
-            if self._device.product_id in ("ikphogdj", "yjzyyfqc") and self._mapping.dp_id == 33:
+            if self._device.product_id in KNOB_LOCK_PRODUCTS and self._mapping.dp_id == 33:
                 self._hass.create_task(self._device.linger_connected(30))
 
     @property

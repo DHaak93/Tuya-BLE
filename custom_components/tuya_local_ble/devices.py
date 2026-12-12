@@ -102,6 +102,13 @@ LOCK_EVENT_DPS: dict[str, dict[int, str]] = {
     # DP 12 unlock_fingerprint: value is the fingerprint slot (0, 1, ...).
     "ikphogdj": {12: "fingerprint"},
     "yjzyyfqc": {12: "fingerprint"},
+    # Orion DL018HA / DL033HA: same record DPs as the DL026HA, plus password
+    # (13) and card (15) unlocks and the doorbell button (24, value true).
+    # From the cloud schema; only DP 12 has been seen over BLE so far.
+    **dict.fromkeys(
+        ("qo5lsfsn", "xgh903ia"),
+        {12: "fingerprint", 13: "password", 15: "card", 24: "doorbell"},
+    ),
 }
 
 
@@ -310,6 +317,14 @@ devices_database: dict[str, TuyaBLECategoryInfo] = {
             "yjzyyfqc":  # Orion DL026HA (Bunnings AU) - alias of ikphogdj HL Knob-2, DPs not independently verified
             TuyaBLEProductInfo(
                 name="Orion DL026HA",
+            ),
+            "qo5lsfsn":  # Orion DL018HA fingerprint deadbolt (Bunnings AU)
+            TuyaBLEProductInfo(
+                name="Orion DL018HA",
+            ),
+            "xgh903ia":  # Orion DL033HA fingerprint lever (Bunnings AU)
+            TuyaBLEProductInfo(
+                name="Orion DL033HA",
             ),
             "j3n6jw2y":  # model e1n2uw7o
             TuyaBLEProductInfo(

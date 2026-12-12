@@ -100,3 +100,47 @@ after debug logs from a real lock:
 - **Battery state (DP 9)** is not sent over BLE by this lock, so the sensor was
   removed for `yjzyyfqc`. It always showed "Unknown" next to the real battery %.
   Delete the leftover entity in Home Assistant if it stays as "unavailable".
+
+## Orion DL018HA and DL033HA (`0.1.1-dh4`)
+
+Two more Bunnings Orion Grid Connect Bluetooth locks, added from their Tuya
+cloud data models (`GET /v2.0/cloud/thing/{device_id}/model`, 12 Dec 2026):
+
+| Model | Lock | Category | Product ID |
+|-------|------|----------|------------|
+| DL018HA | Fingerprint deadbolt | `jtmspro` | `qo5lsfsn` |
+| DL033HA | Fingerprint lever | `jtmspro` | `xgh903ia` |
+
+Both use the same jtmspro DPs as the DL026HA for everything this integration
+maps (8, 12, 21, 31, 33, 46, 47, 71), so they join the HL Knob-2 / DL026HA
+transport (`KNOB_LOCK_PRODUCTS` in `tuya_ble/tuya_ble.py`): FD50 handshake,
+on-demand connect, time-stamped record reports and V4 command writes.
+
+Entities: lock (unlock via DP 71 `ble_unlock_check`, lock DP 46, state DP 47),
+battery % (DP 8), last fingerprint slot (DP 12), last alarm (DP 21,
+`alarm_lock` enum), auto-lock switch (DP 33) and lock volume (DP 31).
+
+Differences from the DL026HA, all taken from the cloud schemas:
+
+- **Volume (DP 31).** DL018HA: `off`, `on`. DL033HA: `mute`, `low`, `normal`,
+  `high`. The select writes the option's position, so the list must match each
+  product's enum order.
+- **More lock events.** Besides fingerprint (DP 12), password (DP 13), card
+  (DP 15) unlocks and the doorbell button (DP 24, DL018HA and DL033HA) fire
+  `tuya_local_ble_lock_event` with `method` `password`, `card` or `doorbell`
+  when the lock sends them as records. Only DP 12 has been seen over BLE so far.
+- **Not mapped yet:** auto-lock delay (DP 36; DL018HA 0-60, DL033HA 1-1800 s).
+  The knob command path has no verified framing for integer writes, so it is
+  left out rather than guessed.
+
+Remote unlock needs each lock's `ble_unlock_check`, as for the DL026HA.
+
+**Still to check on real locks:** lock-state polarity (DP 47), that DP 21/24
+arrive over BLE, and the volume write on each model.
+
+### DL026HA volume fix
+
+The DL026HA's cloud schema has only `mute` and `normal` for DP 31, but the
+select offered `mute/low/normal/high`. Choosing "normal" sent 2, a value the
+lock does not have, and the lock's real "normal" (1) showed as "low". The
+options are now `mute`, `normal`.

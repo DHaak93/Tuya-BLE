@@ -1,0 +1,199 @@
+"""Orion DL018HA (qo5lsfsn) and DL033HA (xgh903ia): same knob-lock transport
+and entities as the DL026HA (yjzyyfqc), with their own volume options."""
+
+import enum
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import homeassistant.const as ha_const
+
+if not hasattr(ha_const, "UnitOfRatio"):
+    # Older Home Assistant test installs (Python 3.12) predate UnitOfRatio,
+    # which sensor.py imports. Only the mapping tables are needed here.
+    class UnitOfRatio(enum.StrEnum):
+        PARTS_PER_MILLION = "ppm"
+
+    ha_const.UnitOfRatio = UnitOfRatio
+
+from custom_components.tuya_local_ble import lock, select, sensor, switch
+from custom_components.tuya_local_ble.const import LOCK_EVENT
+from custom_components.tuya_local_ble.devices import (
+    LOCK_EVENT_DPS,
+    TuyaBLECoordinator,
+    devices_database,
+)
+from custom_components.tuya_local_ble.tuya_ble import tuya_ble as transport
+from custom_components.tuya_local_ble.tuya_ble.const import (
+    TuyaBLECode,
+    TuyaBLEDataPointType,
+)
+
+from tests.test_knob_lock import (
+    LEFT_THUMB,
+    LEFT_THUMB_TIME,
+    UNLOCK_CHECK,
+    make_device,
+)
+
+DL018HA = "qo5lsfsn"
+DL033HA = "xgh903ia"
+NEW_LOCKS = (DL018HA, DL033HA)
+
+
+def products(module):
+    return module.mapping["jtmspro"].products
+
+
+class ProductTests(unittest.TestCase):
+    def test_names(self):
+        jtmspro = devices_database["jtmspro"].products
+        self.assertEqual(jtmspro[DL018HA].name, "Orion DL018HA")
+        self.assertEqual(jtmspro[DL033HA].name, "Orion DL033HA")
+
+    def test_use_knob_lock_paths(self):
+        for pid in NEW_LOCKS:
+            self.assertIn(pid, transport.KNOB_LOCK_PRODUCTS)
+            self.assertIn(pid, transport.KNOB_COMMAND_PRODUCTS)
+            self.assertIn(pid, lock.OPTIMISTIC_PRODUCTS)
+        self.assertIn("c6hfl8bt", transport.KNOB_COMMAND_PRODUCTS)
+        self.assertNotIn("c6hfl8bt", transport.KNOB_LOCK_PRODUCTS)
+
+
+class EntityMappingTests(unittest.TestCase):
+    def test_lock_matches_dl026ha(self):
+        dl026 = products(lock)["yjzyyfqc"][0]
+        for pid in NEW_LOCKS:
+            (m,) = products(lock)[pid]
+            self.assertEqual(
+                (m.dp_id_unlock, m.dp_id_lock, m.dp_id, m.value_means_locked),
+                (dl026.dp_id_unlock, dl026.dp_id_lock, 47, False),
+            )
+            self.assertFalse(m.keep_connect)
+
+    def test_auto_lock_switch(self):
+        for pid in NEW_LOCKS:
+            (m,) = products(switch)[pid]
+            self.assertEqual((m.dp_id, m.description.key), (33, "automatic_lock"))
+
+    def test_sensors(self):
+        for pid in NEW_LOCKS:
+            dps = {m.dp_id: m for m in products(sensor)[pid]}
+            self.assertEqual(sorted(dps), [8, 12, 21])
+            # Cloud schema order of alarm_lock (DP 21).
+            self.assertEqual(dps[21].description.options[0], "wrong_finger")
+            self.assertEqual(dps[21].description.options[10], "low_battery")
+            self.assertEqual(dps[21].description.options[14], "wrong_unlock")
+            self.assertEqual(len(dps[21].description.options), 15)
+
+    def test_volume_options_follow_each_cloud_schema(self):
+        def options(pid):
+            (m,) = products(select)[pid]
+            self.assertEqual(m.dp_id, 31)
+            return m.description.options
+
+        self.assertEqual(options("yjzyyfqc"), ["mute", "normal"])
+        self.assertEqual(options(DL018HA), ["off", "on"])
+        self.assertEqual(options(DL033HA), ["mute", "low", "normal", "high"])
+
+
+class LockEventTests(unittest.TestCase):
+    def _fire(self, pid, dp_id, dp_type, value):
+        device = make_device(pid)
+        device._datapoints._update_from_device(
+            dp_id, LEFT_THUMB_TIME, 0, dp_type, value
+        )
+        fired = []
+        coordinator = SimpleNamespace(
+            _device=device,
+            hass=SimpleNamespace(
+                bus=SimpleNamespace(async_fire=lambda *a: fired.append(a))
+            ),
+            _ha_device_id=lambda: "ha-device-1",
+        )
+        TuyaBLECoordinator._async_handle_record(
+            coordinator, [device.datapoints[dp_id]]
+        )
+        return fired
+
+    def test_unlock_methods_and_doorbell(self):
+        cases = [
+            (12, TuyaBLEDataPointType.DT_VALUE, 3, "fingerprint"),
+            (13, TuyaBLEDataPointType.DT_VALUE, 1, "password"),
+            (15, TuyaBLEDataPointType.DT_VALUE, 2, "card"),
+            (24, TuyaBLEDataPointType.DT_BOOL, True, "doorbell"),
+        ]
+        for pid in NEW_LOCKS:
+            for dp_id, dp_type, value, method in cases:
+                (event,) = self._fire(pid, dp_id, dp_type, value)
+                self.assertEqual(event[0], LOCK_EVENT)
+                self.assertEqual(
+                    (event[1]["method"], event[1]["slot"], event[1]["dp_id"]),
+                    (method, value, dp_id),
+                )
+
+    def test_dl026ha_events_unchanged(self):
+        self.assertEqual(LOCK_EVENT_DPS["yjzyyfqc"], {12: "fingerprint"})
+        self.assertEqual(
+            self._fire("yjzyyfqc", 13, TuyaBLEDataPointType.DT_VALUE, 1), []
+        )
+
+
+class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fingerprint_record_report_is_parsed(self):
+        for pid in NEW_LOCKS:
+            device = make_device(pid)
+            records = []
+            device.register_record_callback(
+                lambda dps: records.append([(d.id, d.value) for d in dps])
+            )
+            with (
+                patch.object(
+                    transport.time, "time", return_value=LEFT_THUMB_TIME + 2
+                ),
+                patch.object(device, "_send_response", new=AsyncMock()),
+            ):
+                device._handle_command_or_response(
+                    40, 0, TuyaBLECode.FUN_RECEIVE_TIME_DP_V4, LEFT_THUMB
+                )
+            self.assertEqual(records, [[(12, 0)]])
+
+    async def test_unlock_lock_and_volume_use_knob_v4_writes(self):
+        for pid in NEW_LOCKS:
+            device = make_device(pid, ble_unlock_check=UNLOCK_CHECK)
+            device._ensure_connected = AsyncMock()
+            device._send_packet = AsyncMock(return_value=True)
+
+            unlock = device.datapoints.get_or_create(
+                6, TuyaBLEDataPointType.DT_BOOL, False
+            )
+            await unlock.set_value(True)
+            self.assertTrue(
+                device._send_packet.await_args.args[1].hex().startswith(
+                    "000000000147"
+                )
+            )
+
+            manual_lock = device.datapoints.get_or_create(
+                46, TuyaBLEDataPointType.DT_BOOL, False
+            )
+            await manual_lock.set_value(True)
+            self.assertEqual(
+                device._send_packet.await_args.args[1].hex(),
+                "00000000012e00000101",
+            )
+
+            volume = device.datapoints.get_or_create(
+                31, TuyaBLEDataPointType.DT_ENUM, 0
+            )
+            await volume.set_value(1)
+            self.assertEqual(
+                device._send_packet.await_args.args[1].hex(),
+                "00000000011f0400" + "0101",
+            )
+            for call in device._send_packet.await_args_list:
+                self.assertEqual(call.args[0], TuyaBLECode.FUN_SENDER_DPS_V4)
+
+
+if __name__ == "__main__":
+    unittest.main()
