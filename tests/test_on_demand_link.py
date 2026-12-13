@@ -50,6 +50,19 @@ class OnDemandFlagTests(unittest.TestCase):
         create_task.assert_not_called()
 
 
+class PollTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scheduled_poll_releases_the_link(self):
+        device = make_device("qo5lsfsn")
+        device.update = AsyncMock()
+        device.release_idle_link_soon = MagicMock()
+        coordinator = SimpleNamespace(
+            update_interval=object(), _device=device
+        )
+        await devices.TuyaBLECoordinator._async_update_data(coordinator)
+        device.update.assert_awaited_once()
+        device.release_idle_link_soon.assert_called_once()
+
+
 class LingerTests(unittest.IsolatedAsyncioTestCase):
     async def test_knob_lock_link_is_dropped_after_a_quiet_spell(self):
         device = make_device("qo5lsfsn")

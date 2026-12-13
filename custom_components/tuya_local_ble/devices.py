@@ -252,6 +252,7 @@ class TuyaBLECoordinator(DataUpdateCoordinator[None]):
             return
         try:
             await self._device.update()
+            self._device.release_idle_link_soon()
         except Exception:  # noqa: BLE001 - best effort periodic refresh
             _LOGGER.debug(
                 "%s: Scheduled poll failed", self._device.address, exc_info=True
