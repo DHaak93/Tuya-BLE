@@ -17,7 +17,7 @@ if not hasattr(ha_const, "UnitOfRatio"):
 
     ha_const.UnitOfRatio = UnitOfRatio
 
-from custom_components.tuya_local_ble import lock, select, sensor, switch
+from custom_components.tuya_local_ble import devices, lock, select, sensor, switch
 from custom_components.tuya_local_ble.const import LOCK_EVENT
 from custom_components.tuya_local_ble.devices import (
     LOCK_EVENT_DPS,
@@ -177,6 +177,42 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(records, [[(12, 2, float(0x6B1EB5CD))]])
         self.assertEqual(device.datapoints[12].value, 2)
+
+    async def test_repeated_record_is_handled_once(self):
+        # The DL018HA re-sent this record on reconnecting 19 minutes later.
+        report = bytes.fromhex("000f1006e80000016b1eb5cd0c02000400000002")
+        device = make_device(DL018HA)
+        records = []
+        device.register_record_callback(
+            lambda dps: records.append([(d.id, d.value) for d in dps])
+        )
+        with (
+            patch.object(transport.time, "time", return_value=0x6B1EB5CD + 2),
+            patch.object(device, "_send_response", new=AsyncMock()) as ack,
+        ):
+            for seq in (25, 4):
+                device._handle_command_or_response(
+                    seq, 0, TuyaBLECode.FUN_RECEIVE_TIME_DP_V4, report
+                )
+            # A new record (another sn) still counts.
+            device._handle_command_or_response(
+                9, 0, TuyaBLECode.FUN_RECEIVE_TIME_DP_V4,
+                bytes.fromhex("000f1007e80000016b1eb6000c02000400000001"),
+            )
+        self.assertEqual(records, [[(12, 2)], [(12, 1)]])
+        self.assertEqual(ack.call_count, 3)
+
+    def test_lock_event_marks_late_records_delayed(self):
+        device = make_device(DL018HA)
+        record = SimpleNamespace(id=12, value=2, timestamp=1000.0)
+        with patch.object(devices.time, "time", return_value=1000.0 + 30):
+            self.assertFalse(
+                devices.build_lock_event_data(device, "d", "fingerprint", record)["delayed"]
+            )
+        with patch.object(devices.time, "time", return_value=1000.0 + 1140):
+            self.assertTrue(
+                devices.build_lock_event_data(device, "d", "fingerprint", record)["delayed"]
+            )
 
     async def test_unlock_lock_and_volume_use_knob_v4_writes(self):
         for pid in NEW_LOCKS:

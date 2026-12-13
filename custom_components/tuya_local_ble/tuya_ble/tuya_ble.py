@@ -6,6 +6,7 @@ import hashlib
 import logging
 import secrets
 import time
+from collections import deque
 from collections.abc import Callable
 from struct import pack, unpack
 
@@ -321,6 +322,10 @@ class TuyaBLEDevice:
         self._last_dp_time = 0.0
         # Monotonic time each datapoint was last reported by the device.
         self._dp_report_time: dict[int, float] = {}
+        # Time-stamped record reports already handled. The DL018HA sends its
+        # last record again on each new connection (13 Dec 2026), which must
+        # not count as a new unlock.
+        self._seen_records: deque[bytes] = deque(maxlen=32)
         # Optional: returns the monotonic time Home Assistant last heard this
         # device. HA skips advertisement callbacks when only the RSSI changed,
         # so the callback alone can miss a repeated (identical) advertisement.
@@ -1991,6 +1996,14 @@ class TuyaBLEDevice:
             return
 
         lock_time, records = parsed
+        if bytes(data) in self._seen_records:
+            _LOGGER.debug(
+                "%s: Skipping a record report already handled: %s",
+                self.address,
+                data.hex(),
+            )
+            return
+        self._seen_records.append(bytes(data))
         now = time.time()
         if abs(lock_time - now) > RECORD_CLOCK_TOLERANCE_SECONDS:
             _LOGGER.debug(

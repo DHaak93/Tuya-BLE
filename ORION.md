@@ -235,3 +235,21 @@ The parser no longer requires a zero `sn`, so these records now update the
 Turning the knob by hand sends nothing, even while HA is connected. Only
 fingerprint, app and HA commands report the bolt (DP 47), so the lock state
 can be wrong after a hand turn until the next electronic operation.
+
+### Repeated records and the `delayed` flag (`0.1.1-dh9`)
+
+On a fresh connection, the DL018HA sends its last record report again. For
+example, the 3:12pm fingerprint unlock was re-sent at 3:31pm on 13 Dec 2026.
+
+- **Repeats are skipped.** The device remembers the last 32 record reports
+  and skips an exact repeat. Repeats are still acknowledged to the lock. A
+  real second unlock carries a different lock time, so it still counts.
+- **Late records are flagged.** That memory is lost on an HA restart, so the
+  first connection after one can bring the last record back once. Each
+  `tuya_local_ble_lock_event` now has `delayed: true` when the record's lock
+  time is more than 120 s old on arrival. Notifications meant to be live
+  should use the condition `{{ not trigger.event.data.delayed }}`.
+
+A fresh connection also gives the real bolt position (DP 47). After the front
+door was locked by hand, reconnecting at 3:31pm read "locked". This works
+even though the lock doesn't report a hand turn while connected.

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from custom_components.tuya_local_ble.config_flow import normalize_ble_unlock_check
 from custom_components.tuya_local_ble.const import LOCK_EVENT
+from custom_components.tuya_local_ble import devices
 from custom_components.tuya_local_ble.devices import (
     LOCK_EVENT_DPS,
     TuyaBLECoordinator,
@@ -27,6 +28,9 @@ LEFT_THUMB = bytes.fromhex("000000000c0000016b185edc0c02000400000000")
 RIGHT_THUMB = bytes.fromhex("000000000c0000016b185eef0c02000400000001")
 LEFT_THUMB_TIME = 0x6B185EDC  # 2026-12-08 19:47:40 UTC
 RIGHT_THUMB_TIME = 0x6B185EEF  # 19 s later
+# The same finger 5 s after that: a new event with the same value.
+RIGHT_THUMB_AGAIN = bytes.fromhex("000000000c0000016b185ef40c02000400000001")
+RIGHT_THUMB_AGAIN_TIME = 0x6B185EF4
 
 # Synthetic ble_unlock_check in the documented layout:
 # 00 01 ff ff <8 ASCII digits> 01 <4 bytes> 00 00
@@ -103,7 +107,7 @@ class TimeReportDeviceTests(unittest.IsolatedAsyncioTestCase):
             await self._receive(device, LEFT_THUMB, 33)
             await self._receive(device, RIGHT_THUMB, 34)
             # Same finger again: the value repeats but it is a new event.
-            await self._receive(device, RIGHT_THUMB, 35)
+            await self._receive(device, RIGHT_THUMB_AGAIN, 35)
 
         self.assertEqual(device.datapoints[12].value, 1)
         self.assertEqual(device.datapoints[12].type, TuyaBLEDataPointType.DT_VALUE)
@@ -113,7 +117,7 @@ class TimeReportDeviceTests(unittest.IsolatedAsyncioTestCase):
             [
                 [(12, 0, LEFT_THUMB_TIME)],
                 [(12, 1, RIGHT_THUMB_TIME)],
-                [(12, 1, RIGHT_THUMB_TIME)],
+                [(12, 1, RIGHT_THUMB_AGAIN_TIME)],
             ],
         )
         # Each report is acknowledged to the lock (response scheduled as a task).
@@ -178,9 +182,10 @@ class LockEventTests(unittest.TestCase):
             ),
             _ha_device_id=lambda: "ha-device-1",
         )
-        TuyaBLECoordinator._async_handle_record(
-            coordinator, [device.datapoints[12]]
-        )
+        with patch.object(devices.time, "time", return_value=LEFT_THUMB_TIME + 2):
+            TuyaBLECoordinator._async_handle_record(
+                coordinator, [device.datapoints[12]]
+            )
         self.assertEqual(
             fired,
             [
@@ -194,6 +199,7 @@ class LockEventTests(unittest.TestCase):
                         "slot": 0,
                         "dp_id": 12,
                         "timestamp": "2026-12-08T19:47:40+00:00",
+                        "delayed": False,
                     },
                 )
             ],
