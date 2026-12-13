@@ -172,10 +172,9 @@ Tested on the real front door, 13 Dec 2026:
 
 Changes:
 
-- **Lock = DP 71 with the open/close flag set to close.** It's the remote-unlock
-  payload with its last byte set to `00` (`01` opens), for products in
-  `DP71_LOCK_PRODUCTS` (only `qo5lsfsn` for now). Not yet confirmed on the lock.
-  The DL026HA and DL033HA keep the DP 46 write.
+- **Lock = DP 71 with the open/close flag set to close.** This was the
+  `0.1.1-dh6` attempt. On the lock it was acknowledged and DP 71 was echoed
+  back, but the bolt did not move. It was replaced in `0.1.1-dh7` (below).
 - **The DL018HA lock entity shows what the lock reports**
   (`CONFIRMED_STATE_PRODUCTS` in `lock.py`). After a command it shows
   locking/unlocking and waits up to 10 s for DP 47. If none comes, it drops the
@@ -187,3 +186,23 @@ Changes:
   happens at most every 120 s, and only when no link is open. It is not yet
   known whether these locks change their advertisement on a manual lock. The
   change is logged at debug level ("Advertisement changed").
+
+### DL018HA lock as a typed DP 46 write (`0.1.1-dh7`)
+
+The DP 46 write copied from the DL026HA capture, `2e 00 0001 01`, has type
+byte `00`. The DL018HA's own bool reports all use type `01`, for example
+`2f 01 0001 00` for DP 47. For `qo5lsfsn` (`TYPED_LOCK_PRODUCTS`), lock now
+sends `2e 01 0001 01`. That is the same framing as the auto-lock (DP 33)
+write. Not yet confirmed on the lock.
+
+Two fixes from the `0.1.1-dh6` test:
+
+- **Timing.** The confirm wait counted a DP 47 that arrived in the
+  connect-time status snapshot, before the command was sent, as the lock's
+  answer. Only reports after the command is acknowledged count now.
+- **No false "jammed".** The old jam rule flagged a lock that ignored the
+  command as jammed once a mismatching report came in more than 12 s later.
+  The DL018HA entity now just shows the reported state.
+
+The advertisement-change refresh did fire on the DL018HA, at 14:56:58 on
+13 Dec.

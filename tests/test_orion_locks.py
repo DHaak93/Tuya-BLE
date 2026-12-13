@@ -199,7 +199,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DL018HALockCommandTests(unittest.IsolatedAsyncioTestCase):
-    async def test_lock_is_dp71_close(self):
+    async def test_lock_is_typed_dp46(self):
         device = make_device(DL018HA, ble_unlock_check=UNLOCK_CHECK)
         device._ensure_connected = AsyncMock()
         device._send_packet = AsyncMock(return_value=True)
@@ -210,13 +210,13 @@ class DL018HALockCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(wait)
         self.assertEqual(data.hex(), DL018HA_LOCK)
 
-    async def test_lock_without_unlock_check_fails_before_connecting(self):
+    async def test_lock_does_not_need_unlock_check(self):
         device = make_device(DL018HA)
         device._ensure_connected = AsyncMock()
+        device._send_packet = AsyncMock(return_value=True)
         dp = device.datapoints.get_or_create(46, TuyaBLEDataPointType.DT_BOOL, False)
-        with self.assertRaisesRegex(transport.TuyaBLEDeviceError, "ble_unlock_check"):
-            await dp.set_value(True)
-        device._ensure_connected.assert_not_awaited()
+        await dp.set_value(True)
+        self.assertEqual(device._send_packet.await_args.args[1].hex(), DL018HA_LOCK)
 
     async def test_dl026ha_lock_unchanged(self):
         device = make_device("yjzyyfqc", ble_unlock_check=UNLOCK_CHECK)
@@ -308,6 +308,55 @@ class ConfirmedLockStateTests(unittest.IsolatedAsyncioTestCase):
         device.update.assert_awaited_once()
         self.assertEqual(entity._current_state, lock.LockState.LOCKED)
 
+    async def test_snapshot_before_the_command_is_not_the_answer(self):
+        # Connecting first brings a status snapshot (bolt in) before the
+        # command goes out. It must not count as the lock's answer.
+        device = make_device(DL018HA, ble_unlock_check=UNLOCK_CHECK)
+        entity, tasks = self._entity(device)
+
+        async def connect():
+            self._report(entity, bolt_out=False)
+
+        device._ensure_connected = AsyncMock(side_effect=connect)
+        device._send_packet = AsyncMock(return_value=True)
+        device.soft_disconnect = AsyncMock()
+        device.update = AsyncMock()
+        with (
+            patch.object(lock, "CONFIRM_REPORT_SECONDS", 0.2),
+            patch.object(lock._LOGGER, "disabled", True),
+        ):
+            await entity._set_lock_state(lock.LockState.LOCKED)
+            confirm = asyncio.ensure_future(tasks[0])
+            await asyncio.sleep(0.05)
+            self.assertFalse(confirm.done())
+            self._report(entity, bolt_out=True)
+            await confirm
+        device.update.assert_not_awaited()
+        self.assertEqual(entity._current_state, lock.LockState.LOCKED)
+
+    async def test_ignored_command_is_not_a_jam(self):
+        device = make_device(DL018HA, ble_unlock_check=UNLOCK_CHECK)
+        device._ensure_connected = AsyncMock()
+        device._send_packet = AsyncMock(return_value=True)
+        device.soft_disconnect = AsyncMock()
+        entity, tasks = self._entity(device)
+
+        async def late_snapshot():
+            # The old jam rule fired once a mismatching report came in
+            # more than 12 s after the command.
+            entity._commanded_timer -= lock.timedelta(seconds=30)
+            self._report(entity, bolt_out=False)
+
+        device.update = AsyncMock(side_effect=late_snapshot)
+        with (
+            patch.object(lock, "CONFIRM_REPORT_SECONDS", 0.05),
+            patch.object(lock._LOGGER, "disabled", True),
+        ):
+            await entity._set_lock_state(lock.LockState.LOCKED)
+            await tasks[0]
+        self.assertFalse(entity._isjammed)
+        self.assertEqual(entity._current_state, lock.LockState.UNLOCKED)
+
     async def test_ignored_command_keeps_the_reported_state(self):
         device = make_device(DL018HA, ble_unlock_check=UNLOCK_CHECK)
         device._ensure_connected = AsyncMock()
@@ -333,11 +382,9 @@ if __name__ == "__main__":
 
 # Status reports from a real DL018HA right after connecting (12 Dec 2026).
 # The first word is 00 f0 00 00, not zero as on the HL Knob-2 / DL026HA.
-# The DP71 remote command of tests.test_knob_lock.UNLOCK_CHECK with its
-# open/close flag (last byte) set to close.
-DL018HA_LOCK = (
-    "000000000147000013ffff0001" + b"12345678".hex() + "01aabbccdd0000"
-)
+# DP46 manual_lock = true with the bool type byte (01). The DL026HA write
+# has type 00 there, which the DL018HA acknowledges but ignores.
+DL018HA_LOCK = "00000000012e01000101"
 
 DL018HA_STATUS = {
     "00f000000080000802000400000037": (8, 55),  # battery %

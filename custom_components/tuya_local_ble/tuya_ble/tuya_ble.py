@@ -240,11 +240,12 @@ ON_DEMAND_REPLY_SECONDS = 6.0
 KNOB_LOCK_PRODUCTS = ("ikphogdj", "yjzyyfqc", "qo5lsfsn", "xgh903ia")
 KNOB_COMMAND_PRODUCTS = (*KNOB_LOCK_PRODUCTS, "c6hfl8bt")
 KNOB_CONNECT_TIMEOUT_SECONDS = 30.0
-# Knob-family locks that lock with the DP71 remote command (the unlock
-# payload with its open/close flag set to close) instead of a DP46
-# manual_lock write. The Orion DL018HA acknowledges a DP46 write but does
-# not move the bolt (seen on a real lock, 13 Dec 2026).
-DP71_LOCK_PRODUCTS = ("qo5lsfsn",)
+# Knob-family locks whose DP46 (manual_lock) write must carry the bool type
+# byte (01). The HL Knob-2 / DL026HA write captured from the app has type
+# 00, which the Orion DL018HA acknowledges but ignores; its own bool reports
+# all use type 01 (13 Dec 2026). A DP71 write with the last byte set to 00
+# was also tried on the DL018HA: acknowledged and echoed, bolt not moved.
+TYPED_LOCK_PRODUCTS = ("qo5lsfsn",)
 # Lock-reported record timestamps further than this from Home Assistant's
 # clock are treated as a wrong lock clock and replaced by the receive time.
 RECORD_CLOCK_TOLERANCE_SECONDS = 24 * 3600
@@ -2343,10 +2344,10 @@ class TuyaBLEDevice:
                 ok = await self._send_packet(
                     TuyaBLECode.FUN_SENDER_DPS_V4, ikphogdj_unlock_v4_data, True
                 )
-            elif 46 in datapoint_ids and self.product_id in DP71_LOCK_PRODUCTS:
+            elif 46 in datapoint_ids and self.product_id in TYPED_LOCK_PRODUCTS:
                 ok = await self._send_packet(
                     TuyaBLECode.FUN_SENDER_DPS_V4,
-                    self._build_raykube_unlock_v4_data(unlock=False),
+                    self._build_ikphogdj_v4_bool_data(46),
                     True,
                 )
             elif 46 in datapoint_ids:
@@ -2395,7 +2396,7 @@ class TuyaBLEDevice:
         #await self._send_packet(TuyaBLECode.FUN_SENDER_DPS, data)
         await self._send_packet(TuyaBLECode.FUN_SENDER_DPS, data, False)
 
-    def _build_raykube_unlock_v4_data(self, unlock: bool = True) -> bytes:
+    def _build_raykube_unlock_v4_data(self) -> bytes:
         """Build the Raykube/TuyaOS FD50 V4 remote-unlock payload.
 
         `ble_unlock_check` is a base64 encoded raw Tuya status field. For the
@@ -2406,8 +2407,6 @@ class TuyaBLEDevice:
         00000000 01 47 000013 ffff 0001 <8 ASCII digits> 01 <4 bytes> 00 01
 
         In Tuya datapoint terms this is a write of DP71 (0x47, raw, 19 bytes).
-        Its last byte is the open/close flag: 01 opens. With unlock=False it
-        is 00, which locks the locks in DP71_LOCK_PRODUCTS.
         After the unlock the lock reports DP71 back with a value that is
         byte-identical to the cloud `ble_unlock_check` status, i.e. that cloud
         status is the mirror of DP71.
@@ -2438,7 +2437,7 @@ class TuyaBLEDevice:
         check_key = check[13:17]
         # The member ID comes from ble_unlock_check; it is not always 0x0001.
         member_id = check[0:2]
-        return b"\x00\x00\x00\x00\x01\x47\x00\x00\x13" + prefix + member_id + check_code + b"\x01" + check_key + b"\x00" + (b"\x01" if unlock else b"\x00")
+        return b"\x00\x00\x00\x00\x01\x47\x00\x00\x13" + prefix + member_id + check_code + b"\x01" + check_key + b"\x00\x01"
 
     def _build_raykube_v4_enum_data(self, dp_id: int) -> bytes:
         """Build a Raykube/TuyaOS FD50 one-byte V4 enum write."""
@@ -2497,9 +2496,7 @@ class TuyaBLEDevice:
         first (bounded), send, and if the connect fails or the lock does not
         acknowledge, drop the link and retry once on a fresh connection.
         """
-        if 6 in datapoint_ids or (
-            46 in datapoint_ids and self.product_id in DP71_LOCK_PRODUCTS
-        ):
+        if 6 in datapoint_ids:
             # Fail fast on missing/invalid ble_unlock_check: a configuration
             # error, not worth waking the lock for.
             self._build_raykube_unlock_v4_data()
