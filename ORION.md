@@ -154,3 +154,36 @@ frame (`<counter> 80 <kind> <dp_id> <type> <len:2> <value>`) is the same. The
 parser now also accepts a non-zero first word when the one DP record fills the
 frame exactly. Frames seen: battery 55 % (DP 8), auto-lock off (DP 33),
 auto-lock delay 60 (DP 36), volume on (DP 31), locked (DP 47 = 0).
+
+### DL018HA lock command and lock state (`0.1.1-dh6`)
+
+Tested on the real front door, 13 Dec 2026:
+
+- **Unlock works** (DP 71 built from `ble_unlock_check`). When the bolt moves,
+  the lock pushes DP 47 = 1. The DP 47 polarity matches the DL026HA.
+- **The DP 46 lock write is acknowledged (result 0) but ignored.** The lock
+  sends no DP back and the bolt stays out. Home Assistant still showed
+  "locked", because the knob path sets the state as soon as a command is
+  acknowledged.
+- **A full status snapshot (with DP 47) comes only on a fresh connection.** A
+  status request on a link that is already open gets no DPs back.
+- **Locking by hand is not reported** unless Home Assistant happens to be
+  connected.
+
+Changes:
+
+- **Lock = DP 71 with the open/close flag set to close.** It's the remote-unlock
+  payload with its last byte set to `00` (`01` opens), for products in
+  `DP71_LOCK_PRODUCTS` (only `qo5lsfsn` for now). Not yet confirmed on the lock.
+  The DL026HA and DL033HA keep the DP 46 write.
+- **The DL018HA lock entity shows what the lock reports**
+  (`CONFIRMED_STATE_PRODUCTS` in `lock.py`). After a command it shows
+  locking/unlocking and waits up to 10 s for DP 47. If none comes, it drops the
+  link and reads a fresh-connection snapshot. If the lock reports a different
+  state from the one asked for, that state is shown and a warning is logged.
+- **Knob locks re-read their status when their advertisement changes.** This
+  covers the DL026HA, DL018HA and DL033HA. A change in the advertisement's
+  service or manufacturer data triggers a status read on a fresh connection. It
+  happens at most every 120 s, and only when no link is open. It is not yet
+  known whether these locks change their advertisement on a manual lock. The
+  change is logged at debug level ("Advertisement changed").
