@@ -278,3 +278,8 @@ changes are no longer pushed live. HA learns about them when the lock's
 advertisement changes (which triggers a status read) or at the next
 connection. Unlock records then arrive with their lock time and
 `delayed: true`.
+
+The optional scheduled status poll (the integration's poll interval option,
+off by default) now also releases the link after each read (`0.1.1-dh11`).
+For on-demand locks, the poll is a cheap backstop for state changes that the
+advertisement refresh misses: one short connection per interval.
