@@ -221,6 +221,8 @@ ADVERTISEMENT_GATED_PRODUCTS = ("j3n6jw2y", "qymgyczo", "2ufqcqqi")
 # it shortly after each status read or command.
 RELEASE_IDLE_LINK_PRODUCTS = ("qymgyczo",)
 RELEASE_IDLE_LINK_SECONDS = 15
+# A linger never holds a link longer than this, however busy it is.
+LINGER_MAX_SECONDS = 300
 # An advertisement younger than this is treated as "device awake right now".
 ADVERTISEMENT_FRESH_SECONDS = 5.0
 # How long one connect attempt waits for the device to advertise.
@@ -326,6 +328,7 @@ class TuyaBLEDevice:
         # last record again on each new connection (13 Dec 2026), which must
         # not count as a new unlock.
         self._seen_records: deque[bytes] = deque(maxlen=32)
+        self._linger_generation = 0
         # Optional: returns the monotonic time Home Assistant last heard this
         # device. HA skips advertisement callbacks when only the RSSI changed,
         # so the callback alone can miss a repeated (identical) advertisement.
@@ -358,9 +361,23 @@ class TuyaBLEDevice:
         self._advertisement_event.set()
 
     @property
+    def is_on_demand(self) -> bool:
+        """Return True if the device is connected only while in use.
+
+        Advertisement-gated devices, and the knob-family locks: those keep a
+        held link open indefinitely and do not report hand turns over it,
+        and holding it drained a DL026HA from 100 % to 83 % in four days
+        (Dec 2026). Commands and status reads connect when needed.
+        """
+        return self.is_advertisement_gated or self.product_id in KNOB_LOCK_PRODUCTS
+
+    @property
     def releases_idle_link(self) -> bool:
         """Return True if the link should be dropped soon after use."""
-        return self.product_id in RELEASE_IDLE_LINK_PRODUCTS
+        return (
+            self.product_id in RELEASE_IDLE_LINK_PRODUCTS
+            or self.product_id in KNOB_LOCK_PRODUCTS
+        )
 
     def release_idle_link_soon(self) -> None:
         """Linger briefly for late reports, then free the connection."""
@@ -704,7 +721,7 @@ class TuyaBLEDevice:
             self.address,
             self.rssi,
         )
-        if was_paired and self.is_advertisement_gated:
+        if was_paired and self.is_on_demand:
             # On-demand device: the lock hangs up idle links by design.
             # Reconnecting would loop forever, drain its battery, hold a
             # proxy slot and lock out the phone app. Connect on next use.
@@ -1107,14 +1124,24 @@ class TuyaBLEDevice:
         General-purpose utility, not product-specific. Currently only
         called from ikphogdj (HL Knob-2) and j3n6jw2y code paths.
         """
-        elapsed = 0
-        while elapsed < seconds:
-            wait = min(ping_interval, seconds - elapsed)
-            await asyncio.sleep(wait)
-            elapsed += wait
+        self._linger_generation += 1
+        generation = self._linger_generation
+        start = time.monotonic()
+        while True:
+            # Count from the last packet the device sent, so a read or a
+            # command still in progress is not cut off.
+            quiet = time.monotonic() - max(self._last_rx_time, start)
+            if quiet >= seconds or time.monotonic() - start >= LINGER_MAX_SECONDS:
+                break
+            await asyncio.sleep(min(ping_interval, seconds - quiet))
             if self._expected_disconnect or self._client is None or not self._client.is_connected:
                 return
-        if self.is_advertisement_gated and not self._connect_lock.locked():
+            if generation != self._linger_generation:
+                return
+        if generation != self._linger_generation:
+            # A later command or read started its own linger; it decides.
+            return
+        if self.is_on_demand and not self._connect_lock.locked():
             # Free the proxy slot and the lock's single connection (so the
             # phone app works) instead of waiting for the lock to hang up.
             _LOGGER.debug("%s: Done lingering; disconnecting", self.address)
@@ -2548,6 +2575,7 @@ class TuyaBLEDevice:
                 )
                 ok = False
             if ok is not False:
+                self.release_idle_link_soon()
                 return
             _LOGGER.warning(
                 "%s: No acknowledgement for command %s (attempt %s); "

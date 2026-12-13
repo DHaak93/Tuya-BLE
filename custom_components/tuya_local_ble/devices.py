@@ -84,7 +84,7 @@ class TuyaBLEEntity(CoordinatorEntity):
     @property
     def available(self) -> bool:
         """Return if entity is available."""
-        if self._device.is_advertisement_gated:
+        if self._device.is_on_demand:
             # On-demand devices (e.g. j3n6jw2y) are disconnected most of the
             # time by design. Keep their entities available and showing the
             # last value received instead of flipping to "unavailable" every

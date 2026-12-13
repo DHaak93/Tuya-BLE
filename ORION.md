@@ -253,3 +253,28 @@ example, the 3:12pm fingerprint unlock was re-sent at 3:31pm on 13 Dec 2026.
 A fresh connection also gives the real bolt position (DP 47). After the front
 door was locked by hand, reconnecting at 3:31pm read "locked". This works
 even though the lock doesn't report a hand turn while connected.
+
+### Knob locks connect only while in use (`0.1.1-dh10`)
+
+Up to `0.1.1-dh9`, HA held a BLE link to each knob-family lock
+(`KNOB_LOCK_PRODUCTS`) and reconnected whenever the lock hung up. The DL018HA
+kept one link open for 20+ minutes. Two things followed:
+
+- An open link doesn't report hand turns of the deadbolt.
+- The DL026HA went from 100 % on 9 Dec to 83 % on 13 Dec, about 4 % a day.
+
+These locks are now on demand (`is_on_demand`):
+
+- **Release after use.** After a command or a status read (startup,
+  advertisement change), HA lingers until the link has been quiet for
+  15-30 s, then disconnects. A later linger takes over from an earlier one,
+  and a linger never holds a link for more than 300 s.
+- **No reconnect.** HA does not reconnect when the lock hangs up.
+- **Entities stay available.** Battery, fingerprint slot and the other
+  entities stay available, showing the last value, while disconnected.
+
+The trade-off: fingerprint unlocks, passage mode and other lock-side
+changes are no longer pushed live. HA learns about them when the lock's
+advertisement changes (which triggers a status read) or at the next
+connection. Unlock records then arrive with their lock time and
+`delayed: true`.
