@@ -225,3 +225,30 @@ delete_schedule:
           min: 0
           max: 255
           mode: box
+send_raw_command:
+  name: Send raw command (testing)
+  description: Admin only. Sends one raw V4 datapoint write (FUN_SENDER_DPS_V4)
+    to a device as given, then returns whether it was acknowledged and the
+    datapoints the device reported afterwards. For working out a lock's command
+    framing without a code change. A wrong payload can operate the device.
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          integration: tuya_local_ble
+    payload:
+      name: Payload (hex)
+      required: true
+      example: 00000000012e01000101
+      selector:
+        text: {}
+    listen_seconds:
+      name: Listen for reports (seconds)
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 30
+          unit_of_measurement: s

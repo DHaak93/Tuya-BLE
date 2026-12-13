@@ -510,7 +510,6 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity):
                 if self._target_state == LockState.UNLOCKED
                 else self._mapping.dp_value_lock
             )
-            sent_at = time.monotonic()
             if datapoint.type in (TuyaBLEDataPointType.DT_RAW, TuyaBLEDataPointType.DT_BITMAP):
                 # A raw DP would turn set_value(True) into bytes(True) ==
                 # b"\x00". Send an explicit single byte instead.
@@ -519,6 +518,10 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity):
                 await datapoint.set_value(value)
             if self._device.product_id in CONFIRMED_STATE_PRODUCTS:
                 # Show locking/unlocking until the lock reports its bolt.
+                # Count only reports after the lock acknowledged the command:
+                # connecting first brings a status snapshot that is not an
+                # answer to it.
+                sent_at = time.monotonic()
                 self._commanded = True
                 self._commanded_timer = datetime.now()
                 self._isjammed = False
@@ -605,6 +608,7 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity):
             )
         self._commanded = False
         self._target_state = None
+        self._isjammed = False
         self._update_attrs()
         self.async_write_ha_state()
         if device.is_connected:
@@ -660,7 +664,11 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity):
                 self._current_state = LockState.LOCKED if is_set else LockState.UNLOCKED
             else:
                 self._current_state = LockState.UNLOCKED if is_set else LockState.LOCKED
-            if self._commanded:
+            if self._commanded and self._device.product_id in CONFIRMED_STATE_PRODUCTS:
+                # _confirm_after_command decides; a bolt that did not move is
+                # not a jam (seen on the DL018HA: an ignored command).
+                pass
+            elif self._commanded:
                 if ( self._current_state != self._target_state):
                     if ( datetime.now() > self._commanded_timer + timedelta(seconds = 12) ):
                         self._isjammed = True

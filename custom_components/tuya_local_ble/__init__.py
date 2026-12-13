@@ -21,6 +21,7 @@ from .tuya_ble.tuya_ble import KNOB_CONNECT_TIMEOUT_SECONDS, KNOB_LOCK_PRODUCTS
 from .keyman import HASSTuyaBLEDeviceManager
 from .const import CONF_KEEP_CONNECTED, CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN
 from .devices import TuyaBLECoordinator, TuyaBLEData, get_device_product_info
+from . import raw_command
 
 PLATFORMS: list[Platform] = [
     Platform.BUTTON,
@@ -283,6 +284,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    raw_command.async_register(hass)
     if not device.is_advertisement_gated:
         initial_update_task = entry.async_create_background_task(
             hass, _async_initial_update(), f"{DOMAIN}_status_{address}"
