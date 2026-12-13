@@ -96,5 +96,95 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await integration.async_unload_entry(hass, entry))
 
 
+class KnobAdvertisementRefreshTests(unittest.IsolatedAsyncioTestCase):
+    """Knob locks read their status when their advertisement changes, so a
+    change made at the door (thumb turn, key) reaches Home Assistant."""
+
+    async def _setup(self):
+        device = MagicMock()
+        device.product_id = "qo5lsfsn"
+        device.is_advertisement_gated = False
+        device.is_connected = False
+        device.initialize = AsyncMock()
+        device.update = AsyncMock()
+        hass = SimpleNamespace(
+            data={},
+            config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock()),
+            bus=MagicMock(),
+        )
+        entry = MagicMock(
+            entry_id="test-entry",
+            title="Front door",
+            data={"address": "test-address"},
+            options={},
+        )
+        tasks = []
+
+        def background(hass, coroutine, name):
+            task = asyncio.create_task(coroutine)
+            tasks.append(task)
+            return task
+
+        entry.async_create_background_task.side_effect = background
+        register = MagicMock()
+        with (
+            patch.object(
+                integration.bluetooth,
+                "async_last_service_info",
+                return_value=SimpleNamespace(
+                    device=object(), advertisement=object()
+                ),
+            ),
+            patch.object(integration.bluetooth, "async_register_callback", register),
+            patch.object(integration, "HASSTuyaBLEDeviceManager"),
+            patch.object(integration, "TuyaBLEDevice", return_value=device),
+            patch.object(integration, "TuyaBLECoordinator"),
+            patch.object(integration, "get_device_product_info"),
+        ):
+            await integration.async_setup_entry(hass, entry)
+        await asyncio.gather(*tasks)
+        device.update.reset_mock()
+        tasks.clear()
+        on_advert = register.call_args.args[1]
+
+        async def advert(flag):
+            on_advert(
+                SimpleNamespace(
+                    device=object(),
+                    advertisement=SimpleNamespace(
+                        service_data={"fd50": bytes([flag])},
+                        manufacturer_data={},
+                    ),
+                ),
+                None,
+            )
+            await asyncio.gather(*tasks)
+
+        return device, advert
+
+    async def test_changed_advertisement_reads_status(self):
+        device, advert = await self._setup()
+        await advert(1)
+        device.update.assert_not_awaited()  # first one seen: nothing to compare
+        await advert(1)
+        device.update.assert_not_awaited()  # unchanged
+        await advert(2)
+        device.update.assert_awaited_once()
+
+    async def test_refresh_is_rate_limited_and_skipped_while_connected(self):
+        device, advert = await self._setup()
+        await advert(1)
+        await advert(2)
+        await advert(1)
+        self.assertEqual(device.update.await_count, 1)
+        with patch.object(integration, "KNOB_ADVERT_REFRESH_SECONDS", 0):
+            device.is_connected = True
+            await advert(2)
+            self.assertEqual(device.update.await_count, 1)
+            device.is_connected = False
+            await advert(1)
+            self.assertEqual(device.update.await_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

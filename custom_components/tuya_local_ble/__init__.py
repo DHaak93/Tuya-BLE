@@ -16,6 +16,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .tuya_ble import TuyaBLEDevice
+from .tuya_ble.tuya_ble import KNOB_CONNECT_TIMEOUT_SECONDS, KNOB_LOCK_PRODUCTS
 
 from .keyman import HASSTuyaBLEDeviceManager
 from .const import CONF_KEEP_CONNECTED, CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN
@@ -34,6 +35,32 @@ PLATFORMS: list[Platform] = [
 ]
 
 _LOGGER = logging.getLogger(__name__)
+
+# Knob-family locks only report a change made at the door (thumb turn, key,
+# fingerprint) to a connected client, and connect only for commands. When
+# their advertisement content changes, read a status snapshot (sent only on a
+# fresh connection), at most this often.
+KNOB_ADVERT_REFRESH_SECONDS = 120
+
+
+def _advertisement_content(advertisement) -> tuple:
+    """Return the parts of an advertisement that a state change could alter."""
+    return (
+        tuple(
+            sorted(
+                (uuid, bytes(data))
+                for uuid, data in (advertisement.service_data or {}).items()
+            )
+        ),
+        tuple(
+            sorted(
+                (company, bytes(data))
+                for company, data in (
+                    advertisement.manufacturer_data or {}
+                ).items()
+            )
+        ),
+    )
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Tuya BLE from a config entry."""
@@ -85,6 +112,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     gated_status_received = False
     gated_update_task = None
     initial_update_task = None
+    last_knob_advertisement: tuple | None = None
+    last_knob_refresh = float("-inf")
+    knob_refresh_task = None
+
+    async def _async_knob_refresh() -> None:
+        """Read a knob lock's status after its advertisement changed."""
+        try:
+            async with asyncio.timeout(KNOB_CONNECT_TIMEOUT_SECONDS + 15):
+                await device.update()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            _LOGGER.debug(
+                "%s: Advertisement-triggered status refresh failed",
+                address,
+                exc_info=True,
+            )
 
     async def _async_update_raykube_from_advertisement() -> None:
         """Best-effort Raykube state refresh after a BLE advertisement."""
@@ -132,7 +176,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     @callback
     def _cancel_status_updates() -> None:
-        for task in (gated_update_task, initial_update_task):
+        for task in (gated_update_task, initial_update_task, knob_refresh_task):
             if task is not None and not task.done():
                 task.cancel()
 
@@ -165,9 +209,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ) -> None:
         """Update from a ble callback."""
         nonlocal last_raykube_advertisement_update, gated_update_task
+        nonlocal last_knob_advertisement, last_knob_refresh, knob_refresh_task
         device.set_ble_device_and_advertisement_data(
             service_info.device, service_info.advertisement
         )
+        if device.product_id in KNOB_LOCK_PRODUCTS:
+            content = _advertisement_content(service_info.advertisement)
+            changed = (
+                last_knob_advertisement is not None
+                and content != last_knob_advertisement
+            )
+            last_knob_advertisement = content
+            if changed:
+                now = time.monotonic()
+                refresh = (
+                    not device.is_connected
+                    and now - last_knob_refresh >= KNOB_ADVERT_REFRESH_SECONDS
+                    and (knob_refresh_task is None or knob_refresh_task.done())
+                )
+                _LOGGER.debug(
+                    "%s: Advertisement changed; %s",
+                    address,
+                    "reading status" if refresh else "not refreshing now",
+                )
+                if refresh:
+                    last_knob_refresh = now
+                    knob_refresh_task = entry.async_create_background_task(
+                        hass, _async_knob_refresh(), f"{DOMAIN}_refresh_{address}"
+                    )
         if device.is_advertisement_gated and not gated_status_received:
             # The device is awake right now; fetch its status while we can.
             if gated_update_task is None or gated_update_task.done():

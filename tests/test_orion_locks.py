@@ -1,6 +1,7 @@
 """Orion DL018HA (qo5lsfsn) and DL033HA (xgh903ia): same knob-lock transport
 and entities as the DL026HA (yjzyyfqc), with their own volume options."""
 
+import asyncio
 import enum
 import unittest
 from types import SimpleNamespace
@@ -178,9 +179,11 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 46, TuyaBLEDataPointType.DT_BOOL, False
             )
             await manual_lock.set_value(True)
+            expected_lock = (
+                DL018HA_LOCK if pid == DL018HA else "00000000012e00000101"
+            )
             self.assertEqual(
-                device._send_packet.await_args.args[1].hex(),
-                "00000000012e00000101",
+                device._send_packet.await_args.args[1].hex(), expected_lock
             )
 
             volume = device.datapoints.get_or_create(
@@ -195,12 +198,147 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(call.args[0], TuyaBLECode.FUN_SENDER_DPS_V4)
 
 
+class DL018HALockCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_lock_is_dp71_close(self):
+        device = make_device(DL018HA, ble_unlock_check=UNLOCK_CHECK)
+        device._ensure_connected = AsyncMock()
+        device._send_packet = AsyncMock(return_value=True)
+        dp = device.datapoints.get_or_create(46, TuyaBLEDataPointType.DT_BOOL, False)
+        await dp.set_value(True)
+        code, data, wait = device._send_packet.await_args.args
+        self.assertEqual(code, TuyaBLECode.FUN_SENDER_DPS_V4)
+        self.assertTrue(wait)
+        self.assertEqual(data.hex(), DL018HA_LOCK)
+
+    async def test_lock_without_unlock_check_fails_before_connecting(self):
+        device = make_device(DL018HA)
+        device._ensure_connected = AsyncMock()
+        dp = device.datapoints.get_or_create(46, TuyaBLEDataPointType.DT_BOOL, False)
+        with self.assertRaisesRegex(transport.TuyaBLEDeviceError, "ble_unlock_check"):
+            await dp.set_value(True)
+        device._ensure_connected.assert_not_awaited()
+
+    async def test_dl026ha_lock_unchanged(self):
+        device = make_device("yjzyyfqc", ble_unlock_check=UNLOCK_CHECK)
+        device._ensure_connected = AsyncMock()
+        device._send_packet = AsyncMock(return_value=True)
+        dp = device.datapoints.get_or_create(46, TuyaBLEDataPointType.DT_BOOL, False)
+        await dp.set_value(True)
+        self.assertEqual(
+            device._send_packet.await_args.args[1].hex(), "00000000012e00000101"
+        )
+
+    async def test_wait_for_dp_report(self):
+        device = make_device(DL018HA)
+        since = transport.time.monotonic()
+        self.assertFalse(await device.wait_for_dp_report(47, since, 0.05))
+        device._datapoints._update_from_device(
+            47, 0, 0, TuyaBLEDataPointType.DT_BOOL, False
+        )
+        device._fire_callbacks([device.datapoints[47]])
+        self.assertTrue(await device.wait_for_dp_report(47, since, 0.05))
+        self.assertFalse(await device.wait_for_dp_report(8, since, 0.05))
+
+
+class ConfirmedLockStateTests(unittest.IsolatedAsyncioTestCase):
+    """The DL018HA entity shows what the lock reports, not what was asked."""
+
+    def _entity(self, device):
+        (mapping,) = products(lock)[DL018HA]
+        entity = object.__new__(lock.TuyaBLELock)
+        entity._device = device
+        entity._mapping = mapping
+        entity._current_state = lock.LockState.UNLOCKED
+        entity._target_state = None
+        entity._commanded = False
+        entity._commanded_timer = None
+        entity._isjammed = False
+        entity._attr_changed_by = None
+        tasks = []
+        entity._hass = SimpleNamespace(create_task=tasks.append)
+        entity.async_write_ha_state = lambda: None
+        entity._update_attrs = lambda: None
+        return entity, tasks
+
+    def _report(self, entity, bolt_out):
+        device = entity._device
+        device._datapoints._update_from_device(
+            47, 0, 0, TuyaBLEDataPointType.DT_BOOL, not bolt_out
+        )
+        device._fire_callbacks([device.datapoints[47]])
+        entity.update_device_state()
+
+    async def test_lock_waits_for_the_bolt_report(self):
+        device = make_device(DL018HA, ble_unlock_check=UNLOCK_CHECK)
+        device._ensure_connected = AsyncMock()
+        device._send_packet = AsyncMock(return_value=True)
+        device.update = AsyncMock()
+        device.soft_disconnect = AsyncMock()
+        entity, tasks = self._entity(device)
+
+        await entity._set_lock_state(lock.LockState.LOCKED)
+        self.assertEqual(entity._current_state, lock.LockState.UNLOCKED)
+        self.assertTrue(entity.is_locking)
+
+        confirm = asyncio.ensure_future(tasks[0])
+        await asyncio.sleep(0.05)
+        self._report(entity, bolt_out=True)
+        await confirm
+        self.assertEqual(entity._current_state, lock.LockState.LOCKED)
+        self.assertFalse(entity.is_locking)
+        device.update.assert_not_awaited()
+
+    async def test_no_report_reads_a_fresh_snapshot(self):
+        device = make_device(DL018HA, ble_unlock_check=UNLOCK_CHECK)
+        device._ensure_connected = AsyncMock()
+        device._send_packet = AsyncMock(return_value=True)
+        device.soft_disconnect = AsyncMock()
+        entity, tasks = self._entity(device)
+
+        async def snapshot():
+            # The bolt was already out: only the fresh-connection snapshot
+            # tells Home Assistant.
+            self._report(entity, bolt_out=True)
+
+        device.update = AsyncMock(side_effect=snapshot)
+        with patch.object(lock, "CONFIRM_REPORT_SECONDS", 0.05):
+            await entity._set_lock_state(lock.LockState.LOCKED)
+            await tasks[0]
+        device.soft_disconnect.assert_awaited()
+        device.update.assert_awaited_once()
+        self.assertEqual(entity._current_state, lock.LockState.LOCKED)
+
+    async def test_ignored_command_keeps_the_reported_state(self):
+        device = make_device(DL018HA, ble_unlock_check=UNLOCK_CHECK)
+        device._ensure_connected = AsyncMock()
+        device._send_packet = AsyncMock(return_value=True)
+        device.soft_disconnect = AsyncMock()
+        entity, tasks = self._entity(device)
+        device.update = AsyncMock(
+            side_effect=lambda: self._report(entity, bolt_out=False)
+        )
+        with (
+            patch.object(lock, "CONFIRM_REPORT_SECONDS", 0.05),
+            patch.object(lock._LOGGER, "disabled", True),
+        ):
+            await entity._set_lock_state(lock.LockState.LOCKED)
+            await tasks[0]
+        self.assertEqual(entity._current_state, lock.LockState.UNLOCKED)
+        self.assertFalse(entity.is_locking)
+
+
 if __name__ == "__main__":
     unittest.main()
 
 
 # Status reports from a real DL018HA right after connecting (12 Dec 2026).
 # The first word is 00 f0 00 00, not zero as on the HL Knob-2 / DL026HA.
+# The DP71 remote command of tests.test_knob_lock.UNLOCK_CHECK with its
+# open/close flag (last byte) set to close.
+DL018HA_LOCK = (
+    "000000000147000013ffff0001" + b"12345678".hex() + "01aabbccdd0000"
+)
+
 DL018HA_STATUS = {
     "00f000000080000802000400000037": (8, 55),  # battery %
     "00f000000080002001000100": (32, False),  # reverse_lock

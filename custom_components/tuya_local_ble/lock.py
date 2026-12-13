@@ -39,6 +39,14 @@ TuyaBLELockIsAvailable = Callable[["TuyaBLELock", TuyaBLEProductInfo], bool] | N
 # a command, linger on the connection briefly, and stay "available" so HA lets
 # the command path connect on demand.
 OPTIMISTIC_PRODUCTS = (*KNOB_LOCK_PRODUCTS, "j3n6jw2y")
+# Of those, locks whose state is shown only once the lock reports it (dp 47)
+# rather than assumed when the command is acknowledged. The DL018HA
+# acknowledged a lock command it did not carry out, which left Home Assistant
+# showing "locked" on an unlocked door.
+CONFIRMED_STATE_PRODUCTS = ("qo5lsfsn",)
+# How long to wait for the lock to report its bolt after a command before
+# reading a full status snapshot on a fresh connection instead.
+CONFIRM_REPORT_SECONDS = 10
 
 from typing import Any
 
@@ -502,12 +510,22 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity):
                 if self._target_state == LockState.UNLOCKED
                 else self._mapping.dp_value_lock
             )
+            sent_at = time.monotonic()
             if datapoint.type in (TuyaBLEDataPointType.DT_RAW, TuyaBLEDataPointType.DT_BITMAP):
                 # A raw DP would turn set_value(True) into bytes(True) ==
                 # b"\x00". Send an explicit single byte instead.
                 await datapoint.set_value(b"\x01" if value else b"\x00")
             else:
                 await datapoint.set_value(value)
+            if self._device.product_id in CONFIRMED_STATE_PRODUCTS:
+                # Show locking/unlocking until the lock reports its bolt.
+                self._commanded = True
+                self._commanded_timer = datetime.now()
+                self._isjammed = False
+                self._update_attrs()
+                self.async_write_ha_state()
+                self._hass.create_task(self._confirm_after_command(sent_at))
+                return
             # Sync the real state datapoint locally and linger briefly
             # (confirmed necessary for ikphogdj via HCI capture).
             if self._target_state == LockState.UNLOCKED:
@@ -554,6 +572,43 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity):
         self._commanded = True
         self._commanded_timer = datetime.now()
 
+
+    async def _confirm_after_command(self, sent_at: float) -> None:
+        """Wait for the lock to report its bolt after a command.
+
+        The lock pushes dp 47 when its motor moves. If no report comes (the
+        bolt was already there, or the lock ignored the command), read a full
+        status snapshot: the lock sends one only on a fresh connection, so
+        drop the link first. The state shown is whatever the lock reports.
+        """
+        device = self._device
+        dp_id = self._mapping.dp_id
+        try:
+            if not await device.wait_for_dp_report(
+                dp_id, sent_at, CONFIRM_REPORT_SECONDS
+            ):
+                await device.soft_disconnect()
+                await asyncio.wait_for(device.update(), 45)
+                await device.wait_for_dp_report(dp_id, sent_at, 5)
+        except Exception:  # noqa: BLE001 - best effort
+            _LOGGER.debug(
+                "%s: could not read the lock state after a command",
+                device.address,
+                exc_info=True,
+            )
+        if self._target_state is not None and self._current_state != self._target_state:
+            _LOGGER.warning(
+                "%s: the lock did not report %s after the command; "
+                "showing the state it reported",
+                device.address,
+                self._target_state,
+            )
+        self._commanded = False
+        self._target_state = None
+        self._update_attrs()
+        self.async_write_ha_state()
+        if device.is_connected:
+            await device.linger_connected(30)
 
     async def _after_command(self) -> None:
         """While still connected after a command, ask the lock for a full
