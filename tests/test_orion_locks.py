@@ -159,6 +159,25 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 )
             self.assertEqual(records, [[(12, 0)]])
 
+    async def test_dl018ha_record_with_sequence_number_is_parsed(self):
+        # Real DL018HA fingerprint unlock (slot 2), 13 Dec 2026 04:12:13 UTC:
+        # sn and flags are filled in, unlike the DL026HA's zero header.
+        report = bytes.fromhex("000f1006e80000016b1eb5cd0c02000400000002")
+        device = make_device(DL018HA)
+        records = []
+        device.register_record_callback(
+            lambda dps: records.append([(d.id, d.value, d.timestamp) for d in dps])
+        )
+        with (
+            patch.object(transport.time, "time", return_value=0x6B1EB5CD + 2),
+            patch.object(device, "_send_response", new=AsyncMock()),
+        ):
+            device._handle_command_or_response(
+                25, 0, TuyaBLECode.FUN_RECEIVE_TIME_DP_V4, report
+            )
+        self.assertEqual(records, [[(12, 2, float(0x6B1EB5CD))]])
+        self.assertEqual(device.datapoints[12].value, 2)
+
     async def test_unlock_lock_and_volume_use_knob_v4_writes(self):
         for pid in NEW_LOCKS:
             device = make_device(pid, ble_unlock_check=UNLOCK_CHECK)

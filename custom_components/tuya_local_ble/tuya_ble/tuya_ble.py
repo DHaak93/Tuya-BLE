@@ -1925,10 +1925,14 @@ class TuyaBLEDevice:
             <dp_id:1> <type:1> <len:2> <value:len>
         and the records must use up the payload exactly.
 
+        The Orion DL018HA fills in sn and flags (13 Dec 2026, fingerprint 2):
+            000f1006 e8 0000 01 6b1eb5cd | 0c 02 0004 00000002
+        so sn is not checked; the 00 00 after flags is.
+
         Returns (lock timestamp, records), or None if the payload does not
         match this layout.
         """
-        if len(data) < 8 or data[0:4] != b"\x00\x00\x00\x00":
+        if len(data) < 8 or data[5:7] != b"\x00\x00":
             return None
         pos = 7
         match data[pos]:
