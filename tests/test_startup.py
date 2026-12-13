@@ -27,6 +27,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
             data={},
             config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock()),
             bus=MagicMock(),
+            services=MagicMock(),
         )
         entry = MagicMock(
             entry_id="test-entry",
@@ -111,6 +112,7 @@ class KnobAdvertisementRefreshTests(unittest.IsolatedAsyncioTestCase):
             data={},
             config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock()),
             bus=MagicMock(),
+            services=MagicMock(),
         )
         entry = MagicMock(
             entry_id="test-entry",

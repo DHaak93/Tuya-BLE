@@ -206,3 +206,20 @@ Two fixes from the `0.1.1-dh6` test:
 
 The advertisement-change refresh did fire on the DL018HA, at 14:56:58 on
 13 Dec.
+
+### Raw command test service (`0.1.1-dh7`)
+
+`tuya_local_ble.send_raw_command` is an admin-only test service for trying
+command framings without a code change or a restart. It takes three fields:
+`device_id`, `payload` (hex) and `listen_seconds` (default 5).
+
+It sends one `FUN_SENDER_DPS_V4` write over the integration's own
+connection, then returns two things:
+
+- `acknowledged`: whether the device acknowledged the write.
+- `reports`: the datapoints the device reported afterwards. Reports from the
+  connect-time snapshot are left out. DP 71 is shown by length only, because
+  it echoes `ble_unlock_check`.
+
+Example: the DL018HA typed lock write is
+`{"device_id": "...", "payload": "00000000012e01000101"}`.
