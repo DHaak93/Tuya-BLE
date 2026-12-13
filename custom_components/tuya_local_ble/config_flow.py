@@ -273,8 +273,13 @@ class TuyaBLEOptionsFlow(ScheduleOptionsFlow):
         """Manage connection behavior without changing schedule state."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            # A submit without the field (e.g. setting only the poll interval
+            # through the API) keeps the stored value instead of clearing it.
             unlock_check = normalize_ble_unlock_check(
-                user_input.get(CONF_BLE_UNLOCK_CHECK)
+                user_input.get(
+                    CONF_BLE_UNLOCK_CHECK,
+                    self.config_entry.options.get(CONF_BLE_UNLOCK_CHECK),
+                )
             )
             if unlock_check is None:
                 errors[CONF_BLE_UNLOCK_CHECK] = "invalid_ble_unlock_check"

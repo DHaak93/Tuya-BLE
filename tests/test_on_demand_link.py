@@ -60,7 +60,9 @@ class PollTests(unittest.IsolatedAsyncioTestCase):
         )
         await devices.TuyaBLECoordinator._async_update_data(coordinator)
         device.update.assert_awaited_once()
-        device.release_idle_link_soon.assert_called_once()
+        device.release_idle_link_soon.assert_called_once_with(
+            transport.POLL_RELEASE_IDLE_LINK_SECONDS
+        )
 
 
 class LingerTests(unittest.IsolatedAsyncioTestCase):
@@ -107,3 +109,34 @@ class LingerTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PollOptionTests(unittest.IsolatedAsyncioTestCase):
+    async def _submit(self, user_input, stored):
+        from unittest.mock import PropertyMock
+
+        from custom_components.tuya_local_ble import config_flow
+
+        flow = object.__new__(config_flow.TuyaBLEOptionsFlow)
+        entry = SimpleNamespace(options=stored)
+        with (
+            patch.object(
+                config_flow.TuyaBLEOptionsFlow,
+                "config_entry",
+                new_callable=PropertyMock,
+                return_value=entry,
+            ),
+            patch.object(
+                flow, "async_create_entry", side_effect=lambda title, data: data,
+                create=True,
+            ),
+        ):
+            return await flow.async_step_connection_options(user_input)
+
+    async def test_setting_only_the_poll_keeps_the_unlock_check(self):
+        check = "AAEAAAAAAAAAAAAAAAAAAAAAAAA="  # 20 zero-ish bytes, not a real key
+        saved = await self._submit(
+            {"poll_interval": 2}, {"ble_unlock_check": check, "poll_interval": 0}
+        )
+        self.assertEqual(saved["poll_interval"], 2)
+        self.assertEqual(saved["ble_unlock_check"], check)

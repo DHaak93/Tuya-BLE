@@ -27,6 +27,7 @@ from .tuya_ble import (
     TuyaBLEDevice,
     TuyaBLEDeviceCredentials,
 )
+from .tuya_ble.tuya_ble import POLL_RELEASE_IDLE_LINK_SECONDS
 
 from .keyman import HASSTuyaBLEDeviceManager
 from .const import (
@@ -252,7 +253,7 @@ class TuyaBLECoordinator(DataUpdateCoordinator[None]):
             return
         try:
             await self._device.update()
-            self._device.release_idle_link_soon()
+            self._device.release_idle_link_soon(POLL_RELEASE_IDLE_LINK_SECONDS)
         except Exception:  # noqa: BLE001 - best effort periodic refresh
             _LOGGER.debug(
                 "%s: Scheduled poll failed", self._device.address, exc_info=True

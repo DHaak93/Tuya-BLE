@@ -283,3 +283,14 @@ The optional scheduled status poll (the integration's poll interval option,
 off by default) now also releases the link after each read (`0.1.1-dh11`).
 For on-demand locks, the poll is a cheap backstop for state changes that the
 advertisement refresh misses: one short connection per interval.
+
+`0.1.1-dh12`:
+
+- **Shorter wait after polls.** After a scheduled poll, the link is released
+  once it has been quiet for 5 s instead of 15 s. The status snapshot
+  arrives within about a second. At a 2-minute poll, each lock is connected
+  for roughly 10 s every 2 minutes.
+- **Unlock check kept.** The options form keeps the stored
+  `ble_unlock_check` when a submit leaves the field out. Before this,
+  setting only the poll interval through the API cleared it. The flip side:
+  blanking the field in the form no longer clears it.
