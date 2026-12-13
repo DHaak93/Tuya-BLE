@@ -221,6 +221,9 @@ ADVERTISEMENT_GATED_PRODUCTS = ("j3n6jw2y", "qymgyczo", "2ufqcqqi")
 # it shortly after each status read or command.
 RELEASE_IDLE_LINK_PRODUCTS = ("qymgyczo",)
 RELEASE_IDLE_LINK_SECONDS = 15
+# After a scheduled status poll: the snapshot arrives within about a second,
+# so a short quiet spell is enough and keeps each poll cheap on the battery.
+POLL_RELEASE_IDLE_LINK_SECONDS = 5
 # A linger never holds a link longer than this, however busy it is.
 LINGER_MAX_SECONDS = 300
 # An advertisement younger than this is treated as "device awake right now".
@@ -379,11 +382,13 @@ class TuyaBLEDevice:
             or self.product_id in KNOB_LOCK_PRODUCTS
         )
 
-    def release_idle_link_soon(self) -> None:
-        """Linger briefly for late reports, then free the connection."""
+    def release_idle_link_soon(
+        self, seconds: float = RELEASE_IDLE_LINK_SECONDS
+    ) -> None:
+        """Linger until the link is quiet for `seconds`, then free it."""
         if self.releases_idle_link:
             asyncio.create_task(
-                self.linger_connected(RELEASE_IDLE_LINK_SECONDS)
+                self.linger_connected(seconds, ping_interval=min(10, seconds))
             )
 
     @property
