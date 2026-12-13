@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import logging
 import re
+import time
 from homeassistant.const import CONF_ADDRESS, CONF_DEVICE_ID
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -112,6 +113,12 @@ LOCK_EVENT_DPS: dict[str, dict[int, str]] = {
 }
 
 
+# A record whose lock time is older than this when it arrives is marked
+# "delayed": the lock sent it again on a new connection (for example the
+# first one after a Home Assistant restart) or held it while out of range.
+LOCK_EVENT_DELAYED_SECONDS = 120
+
+
 def build_lock_event_data(
     device: TuyaBLEDevice,
     ha_device_id: str | None,
@@ -129,6 +136,7 @@ def build_lock_event_data(
         "timestamp": datetime.fromtimestamp(
             record.timestamp, timezone.utc
         ).isoformat(),
+        "delayed": time.time() - record.timestamp > LOCK_EVENT_DELAYED_SECONDS,
     }
 
 
