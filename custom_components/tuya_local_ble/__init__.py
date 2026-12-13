@@ -122,6 +122,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         try:
             async with asyncio.timeout(KNOB_CONNECT_TIMEOUT_SECONDS + 15):
                 await device.update()
+            device.release_idle_link_soon()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -190,6 +191,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             try:
                 async with asyncio.timeout(60):
                     await device.update()
+                device.release_idle_link_soon()
                 return
             except asyncio.CancelledError:
                 raise
