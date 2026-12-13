@@ -76,7 +76,8 @@ class TimeReportSplitTests(unittest.TestCase):
         split = transport.TuyaBLEDevice._split_knob_time_report_v4
         self.assertIsNone(split(LEFT_THUMB[:-1]))  # truncated value
         self.assertIsNone(split(LEFT_THUMB[:12]))  # no DP records
-        self.assertIsNone(split(b"\x01" + LEFT_THUMB[1:]))  # bad sn
+        self.assertIsNone(split(LEFT_THUMB[:5] + b"\x01" + LEFT_THUMB[6:]))  # bad padding
+        self.assertIsNotNone(split(b"\x01" + LEFT_THUMB[1:]))  # any sn (DL018HA)
         self.assertIsNone(split(LEFT_THUMB[:7] + b"\x07" + LEFT_THUMB[8:]))
         # Command-style ikphogdj report must not be mistaken for one.
         self.assertIsNone(split(bytes.fromhex("0000000001800008020004000000 64")))

@@ -223,3 +223,15 @@ connection, then returns two things:
 
 Example: the DL018HA typed lock write is
 `{"device_id": "...", "payload": "00000000012e01000101"}`.
+
+### DL018HA unlock records and hand turns (`0.1.1-dh8`)
+
+The DL018HA sends fingerprint unlocks as the same time-stamped records as the
+DL026HA, but fills in the `sn` and `flags` bytes. For example, fingerprint 2
+on 13 Dec 2026 was sent as `000f1006 e8 0000 01 6b1eb5cd 0c02000400000002`.
+The parser no longer requires a zero `sn`, so these records now update the
+**Last Fingerprint Slot** sensor and fire `tuya_local_ble_lock_event`.
+
+Turning the knob by hand sends nothing, even while HA is connected. Only
+fingerprint, app and HA commands report the bolt (DP 47), so the lock state
+can be wrong after a hand turn until the next electronic operation.
